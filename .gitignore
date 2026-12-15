@@ -1,0 +1,7 @@
+.env*
+__pycache__/
+.venv/
+runs/
+private/
+node_modules/
+.DS_Store
