@@ -51,6 +51,11 @@ class DockerIntegrationTests(unittest.TestCase):
             self.assertEqual(reports["control"]["verdict"], "healthy", reports["control"])
             self.assertEqual(reports["memory"]["verdict"], "oom", reports["memory"])
             self.assertEqual(reports["retry"]["verdict"], "healthy", reports["retry"])
+            memory_bundle = json.loads((run / "memory.json").read_text())
+            self.assertTrue(memory_bundle["provenance"]["capture_sha256"])
+            if memory_bundle["oom_events"]:
+                self.assertIn("/oom_events/0",
+                              [citation["pointer"] for citation in reports["memory"]["citations"]])
             if deadline_check[0].startswith("PASS"):
                 self.assertEqual(reports["deadline"]["verdict"], "deadline", reports["deadline"])
             else:

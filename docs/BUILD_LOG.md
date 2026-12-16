@@ -151,3 +151,101 @@ detection limits of the evidence, not something the engine can prove. Legacy
 untagged v1 records cannot have their scope independently verified. Docker's bounded event history and log collection can be incomplete;
 such cases must be preserved and reported rather than repaired with expected
 values.
+
+## 2026-12-16 (America/Los_Angeles) — counterfactuals, provenance, API, and frontend
+
+- **Task:** Continue the agreed sequence after Phase 1: counterfactual evidence
+  removal, clock/OOM provenance, expanded live calibration, FastAPI/SQLite API,
+  and a frontend against that API.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified,
+  so this entry is not counted as Nexus-assisted.
+- **Commit:** Baseline remains `64ff877`; this work is in the working tree.
+
+### Counterfactual evidence removal
+
+`crashlens.counterfactual` removes explicitly named evidence from an in-memory
+copy, validates the derived bundle, re-runs the same deterministic engine, and
+returns a `CounterfactualReport` with original and derived reports, hashes,
+verdict change, and summary. CLI support is `--without POINTER` (repeatable).
+Invalid, identity, and schema-required field pointers return status 2 without
+modifying the source file. Tests prove deadline, OOM, healthy completion, input,
+and OOM-event evidence can each change the verdict when removed, and prove
+non-decisive metadata changes do not.
+
+### Clock probes and OOM event evidence
+
+- A direct Docker `/info` request over the active Unix socket measured 4–7 ms
+  latency versus roughly 140 ms for `docker info`; this yields offset uncertainty
+  of roughly 2–4 ms instead of ~70 ms. Each probe records raw host-before,
+  daemon-time, and host-after nanoseconds; the analyzer intersects derived
+  daemon-minus-host intervals without assuming symmetric latency.
+- Deadline ordering is required to hold for **every** offset remaining in the
+  intersection. Disagreeing probes, or uncertainty overlapping the required
+  order, cause abstention. Without probes, ordering remains raw as in v1.
+- A disposable OOM diagnostic showed Docker emitting `oom` at
+  `2026-12-16T01:02:21.790110249Z` while `FinishedAt` was
+  `2026-12-16T01:02:21.787577009Z` — 2.533 ms later. The original end-time filter
+  therefore missed it. Capture now queries kill and OOM events once with a 1 s
+  post-exit window; analysis accepts OOM events inside the runtime or within that
+  1 s emission grace and cites the event. OOM events outside that window are
+  limitations, not corroboration.
+- `provenance` records engine version, OS/architecture, cgroup version, memory
+  and swap controls, CPU/memory, image ID, and canonical `capture_sha256`. The
+  digest excludes itself and is verified by CLI and API loaders. This detects
+  simple tampering, not a signed remote attestation.
+
+### Measured live runs
+
+- Local run `runs/0c5cb0b5e1664be19e2ff532a99df9d6`: four containers, 9/9
+  calibration checks PASS. Clock probes bounded the host/daemon offset around
+  +45–48 ms, resolving a raw acknowledgement/signal inversion. Verdicts:
+  healthy, oom, deadline, healthy. The memory capture contained one OOM event
+  and the analyzer cited `/oom_events/0`.
+- Extended run `runs/38bbebeadeec4913ba68865dc16da991`: six containers, all nine
+  original calibration checks PASS. `silent137` recorded exit 137 with
+  `OOMKilled=false`, no OOM event, and no stop chain; analyzer abstained.
+  `sigterm` recorded exit 143; analyzer abstained. Memory again captured one OOM
+  event.
+- Clock probes can still disagree because the VM clock jumped by seconds during
+  one earlier run. In that case the analyzer keeps OOM/healthy decisions where
+  decisive evidence exists, cites the clock-probe limitation, and abstains on
+  deadline ordering. The ordering helper bug exposed by that preserved capture
+  (`None` bounds during an OOM-only clock conflict) was fixed and regression-tested.
+
+### API and frontend
+
+- `crashlens.api` exposes stateless analysis, counterfactual re-analysis, schema
+  endpoints, health, and SQLite-backed run history. `RunStore` keys runs by
+  canonical bundle hash and stores normalized bundle/report JSON. The raw-bundle
+  endpoint returns exact JSON text so clients do not lose nanosecond precision.
+- `frontend/` is a dependency-free dashboard served by FastAPI at `/`: upload,
+  saved runs, verdict/next-check cards, timeline, citations, limitations, raw
+  evidence, and single-evidence counterfactual removal with reset. Untrusted
+  strings are rendered with `textContent`. `sample-deadline.json` is explicitly
+  labeled synthetic and is not a measured capture.
+- Headless browser validation exposed a real JavaScript precision defect:
+  `1797278402000000002` rounded to `1797278402000000000`, changing a synthetic
+  deadline bundle to `insufficient_evidence`. The frontend now submits and
+  displays the original JSON text unchanged; saved-run reload uses the raw-bundle
+  endpoint. Re-run browser checks observed `deadline`, exact raw `time_ns`,
+  removal of `/runtime/ExitCode` → `insufficient_evidence`, reset → `deadline`,
+  save → history, reload → `deadline`, and no page errors.
+
+### Observed validation
+
+| Command or check | Observed result |
+| --- | --- |
+| `python3 -m unittest -q` | 66 discovered; 65 passed, opt-in Docker test skipped. |
+| `CRASHLENS_DOCKER_TEST=1 python3 -m unittest -q` | 66/66 passed in 22.587 s, including a fresh four-container integration run. |
+| `node --check frontend/app.js`; `ruff check --no-cache .`; `git diff --check` | Passed. |
+| Playwright headless browser flow | Deadline demo, 6 timeline items, 7 citations, counterfactual transition, reset, save, reload; no page errors. |
+
+### Remaining limits
+
+The API has no authentication, rate limiting, or streaming upload enforcement
+beyond the 8 MiB body cap, and is intended for local/trusted use. The dashboard
+supports one evidence removal at a time; the CLI/API support multiple pointers.
+Clock probes bound local clock disagreement but cannot correct a clock that jumps
+between probes; such captures abstain when ordering matters. V1 still lacks a
+per-request stop correlation token and signed attestation. OOM-event grace is an
+observed daemon emission delay, not a universal timing guarantee.

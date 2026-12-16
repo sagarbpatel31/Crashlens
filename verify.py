@@ -4,24 +4,23 @@ import sys
 from pathlib import Path
 
 from crashlens.__main__ import load_bundle
+from crashlens.ordering import assess_deadline_order
 from crashlens.timebase import epoch_ns
 from crashlens.workload import EXPECTED_OUTPUT
 
 
 def ordered_stop(bundle):
-    audit = bundle["supervisor"]
     runtime = bundle.get("runtime")
     if not runtime or not runtime.get("StartedAt") or not runtime.get("FinishedAt"):
         return False
-    if [e["kind"] for e in audit] != ["deadline_expired", "stop_acknowledged"]:
-        return False
     start, finish = (epoch_ns(runtime[k]) for k in ("StartedAt", "FinishedAt"))
-    expired, ack = (epoch_ns(e["at"]) for e in audit)
-    if len(bundle["signals"]) != 1:
+    expiry = [epoch_ns(e["at"]) for e in bundle["supervisor"] if e["kind"] == "deadline_expired"]
+    ack = [epoch_ns(e["at"]) for e in bundle["supervisor"] if e["kind"] == "stop_acknowledged"]
+    kills = [s["time_ns"] for s in bundle["signals"] if str(s["signal"]) == "9"]
+    if len(expiry) != 1 or len(ack) != 1 or len(kills) != 1:
         return False
-    signal = bundle["signals"][0]
-    at = signal["time_ns"]
-    return str(signal["signal"]) == "9" and start < expired <= at < finish and at <= ack
+    return assess_deadline_order(start, finish, expiry, ack, kills,
+                                 bundle.get("clock_probes", [])).chain
 
 
 def verify(path):

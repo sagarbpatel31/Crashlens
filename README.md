@@ -6,7 +6,7 @@ with JSON pointers into the original capture, and abstains when a cause is not s
 
 ## Analyze a bundle
 
-Requires Python 3.11+ and Pydantic 2. Docker is **not** required for the analyzer.
+The analyzer requires Python 3.11+ and Pydantic 2. Docker is **not** required.
 
 ```sh
 python3 -m venv .venv
@@ -22,39 +22,103 @@ limitations, and a clock-labeled timeline. Exit status `0` means a report was
 produced, including when the verdict is conflicting or insufficient. Status `2`
 means the input could not be read or validated. Bundles are never modified.
 
+### Counterfactual evidence removal
+
+Remove named evidence in memory and re-run the same deterministic rules:
+
+```sh
+python -m crashlens path/to/deadline.json --without /signals/0
+python -m crashlens path/to/deadline.json --without /supervisor/0 --without /supervisor/1
+```
+
+The output is a `CounterfactualReport` containing the original and derived
+investigations, source and derived bundle hashes, whether the verdict changed,
+and a summary. Supported removal pointers target record arrays (`/worker/13`,
+`/supervisor/0`, `/signals/0`, `/oom_events/0`, `/collection_issues/0`), runtime
+fields (`/runtime/OOMKilled`, `/runtime/ExitCode`, …), `/runtime`, `/input`,
+metadata fields, and provenance fields. Identity and schema-required event fields
+cannot be removed. The source file is untouched.
+
 ### Decision rules
 
 | Verdict | What the report requires |
 | --- | --- |
-| `oom` | Exit 137 and affirmative runtime OOM attribution, without an observed deadline request, SIGKILL or acknowledged stop. |
-| `deadline` | Exit 137 and one coherent chain: start < expiry ≤ Docker SIGKILL < finish, with acknowledgement at or after the signal. Acknowledgement can occur after finish. |
+| `oom` | Exit 137 and affirmative runtime OOM attribution (`OOMKilled=true`, or an in-window Docker OOM event when attribution is missing), without a deadline request, SIGKILL or acknowledged stop. |
+| `deadline` | Exit 137 and one coherent chain: start < expiry ≤ Docker SIGKILL < finish, with acknowledgement at or after the signal. Acknowledgement may occur after finish. |
 | `healthy` | Exit zero and a worker completion count and SHA-256 checksum matching the built-in contract for the declared input, without any failure attribution, SIGKILL or acknowledged stop. |
-| `conflicting_evidence` | OOM with any deadline request for exit 137, exit zero with OOM/SIGKILL/stop evidence, or incompatible worker completion claims. |
-| `insufficient_evidence` | No supported conclusion: for example, exit 137 alone, a missing chain link, impossible or ambiguous ordering, an unknown output contract, or unverified completion. |
+| `conflicting_evidence` | OOM with any deadline request for exit 137, exit zero with OOM/SIGKILL/stop evidence, false OOM attribution with an OOM event, or incompatible worker completion claims. |
+| `insufficient_evidence` | No supported conclusion: for example, exit 137 alone, a missing chain link, impossible or ambiguous ordering, clock uncertainty overlapping the required order, an unknown output contract, or unverified completion. |
 
 A valid execution window is required for a deadline chain and for ordering checks.
 Decisive exit/OOM and exit/completion evidence can stand without timestamps. Where
-applicable, contradictory affirmative observations take precedence.
-Missing OOM attribution is unknown, not false; a complete deadline chain can
-still support deadline termination. Settings, filenames, labels and warning
-text never determine a cause. The lab verifier knows the scenarios; the analyzer
-does not call it.
+applicable, contradictory affirmative observations take precedence. Missing OOM
+attribution is unknown, not false; a complete deadline chain can still support
+deadline termination. Settings, filenames, labels and warning text never determine
+a cause. The lab verifier knows the scenarios; the analyzer does not call it.
+
+### Evidence contracts and provenance
 
 `IncidentBundle` and `Investigation` in `crashlens.schemas` define the input and
 output contracts and expose `model_json_schema()`. The v1 bundle requires
 `version`, `run_id` and `container_id`. Runtime fields may be absent or null;
 absent event arrays contribute no observations. Non-null IDs attached to any
-record must match the bundle's IDs. Older untagged v1 rows inherit scope; their
-origin cannot be verified independently. Unknown fields, duplicate JSON keys,
-ambiguous timestamps and wrong types are rejected. CLI input is capped at 8 MiB.
+record must match the bundle's IDs. Unknown fields, duplicate JSON keys, ambiguous
+timestamps and wrong types are rejected. CLI and API input is capped at 8 MiB.
 
-The timeline normalizes timestamp offsets without losing nanoseconds. Its
-ordering is the order **claimed by the clocks**, not a guarantee of causality.
-V1 has no measured host/daemon clock offset, stop request correlation ID, or
-cryptographic source authentication. The analyzer can detect some inconsistent
-ordering, not subtle clock skew or tampering. Empty streams do not prove absence;
-reported collection failures appear as cited limitations. Healthy validates a
-worker's output claim against a known contract, not the artifact itself.
+The lab records:
+
+- `signals`: Docker kill events, including signal number and daemon timestamp;
+- `oom_events`: Docker OOM events, queried with a bounded post-exit emission window
+  because Docker can emit `oom` a few milliseconds after `FinishedAt`;
+- `clock_probes`: host-before, daemon-time and host-after readings. Each probe
+  bounds daemon-minus-host offset without assuming symmetric latency. The analyzer
+  intersects probe intervals and requires the deadline chain to hold for **every**
+  offset still allowed. Disagreeing or too-wide probes cause abstention;
+- `provenance`: engine version, OS/architecture, cgroup version, memory/swap
+  controls, CPU/memory, image ID and a canonical `capture_sha256`.
+
+When `capture_sha256` is present, the CLI and API verify it before analysis and
+reject a modified bundle. This detects accidental edits and simple tampering; it
+is not a cryptographic signature or remote attestation.
+
+The timeline normalizes timestamp offsets without losing nanoseconds. Its ordering
+is the order **claimed by the clocks**, corrected only within measured probe bounds.
+Without probes, ordering is raw and inverted timestamps abstain. V1 still lacks a
+per-request stop correlation token and source attestation. Empty streams do not
+prove absence; reported collection failures appear as cited limitations. Healthy
+validates a worker's output claim against a known contract, not the artifact itself.
+
+## API and frontend
+
+Install the API dependencies from `requirements.txt`, then run:
+
+```sh
+python -m uvicorn crashlens.api:app --host 127.0.0.1 --port 8765
+```
+
+Open <http://127.0.0.1:8765/> for the dashboard. The same server exposes:
+
+- `POST /api/v1/analyze` — raw bundle JSON in, `Investigation` out;
+- `POST /api/v1/counterfactual?without=/signals/0` — raw bundle JSON in,
+  `CounterfactualReport` out; repeat `without` for multiple pointers;
+- `POST /api/v1/runs` — analyze and save by canonical bundle hash;
+- `GET /api/v1/runs` — saved run summaries;
+- `GET /api/v1/runs/{sha256}` — stored bundle and report;
+- `GET /api/v1/runs/{sha256}/bundle` — exact stored bundle JSON text;
+- `GET /api/v1/schema/bundle`, `/schema/investigation`, `/schema/counterfactual`;
+- `GET /healthz` and FastAPI’s `/docs`.
+
+Run history is stored in SQLite (`CRASHLENS_DB`, default
+`runs/crashlens.sqlite3`). CORS origins default to localhost port 3000 and can be
+overridden with `CRASHLENS_CORS_ORIGINS`. The frontend preserves the original JSON
+text end-to-end so JavaScript never rounds nanosecond integers before submitting
+analysis or counterfactuals.
+
+The dashboard provides bundle upload, saved runs, verdict/next-check cards,
+clock-labeled timeline, citations, limitations, raw evidence, and one-at-a-time
+counterfactual removal with reset. `frontend/sample-deadline.json` is explicitly
+labeled as a synthetic demo, not a measured capture. The API currently has no
+authentication and is intended for local or trusted deployment.
 
 ## Run the Docker lab
 
@@ -64,20 +128,22 @@ example Colima) first. The initial build may need to pull the Python base image.
 
 ```sh
 python lab.py
+CRASHLENS_EXTENDED=1 python lab.py
 python verify.py runs/<printed-id>
 python -m crashlens runs/<printed-id>/deadline.json
 CRASHLENS_DOCKER_TEST=1 python -m unittest -v test_docker_integration
 ```
 
-The lab runs four disposable containers sequentially. The worker retains 96 MiB
-plus interpreter overhead, with identical input in all trials. Control and retry
-get 192 MiB and 15 seconds; the memory trial gets 48 MiB, and the deadline trial
-gets two seconds. Each container is removed after capture. The runner saves
-captures locally and reports when signal, log, or stop-acknowledgement collection
-was incomplete. Calibration `CHECK` means investigate, not substitute expected
-values. The Docker test skips when the engine or its memory controls are absent. A live
-deadline `CHECK` caused by host/daemon clock inversion is accepted only when the
-analyzer abstains for the same ordering reason; failed integration captures are
-preserved under `runs/`.
+The default lab runs four disposable containers sequentially: control and retry
+(192 MiB, 15 s), memory (48 MiB, 15 s), and deadline (192 MiB, 2 s). The worker
+retains 96 MiB plus interpreter overhead with identical input in all trials.
+`CRASHLENS_EXTENDED=1` adds `silent137` (exit 137 without OOM/deadline evidence)
+and `sigterm` (exit 143), both expected to abstain. Each container is removed
+after capture. The runner saves captures locally and reports incomplete signal,
+OOM-event, log, clock-probe, or stop-acknowledgement collection. Calibration
+`CHECK` means investigate, not substitute expected values. The Docker test skips
+when the engine or its memory controls are absent. A live deadline `CHECK` caused
+by unresolved clock inversion is accepted only when the analyzer abstains for the
+same ordering reason; failed integration captures are preserved under `runs/`.
 
 See [the build log](docs/BUILD_LOG.md) for measured checks and remaining limits.

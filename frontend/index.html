@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrashLens — Evidence-based incident investigation</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">◈</div>
+      <div>
+        <h1>CrashLens</h1>
+        <p>Evidence-based container incident investigation</p>
+      </div>
+    </div>
+    <div id="api-status" class="api-status">Connecting…</div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Analyze a capture</h2>
+        <label class="file-drop" for="bundle-file">
+          <input id="bundle-file" type="file" accept="application/json,.json">
+          <span class="file-title">Choose incident bundle JSON</span>
+          <small>One execution per bundle · max 8 MiB</small>
+        </label>
+        <button id="load-sample" class="secondary wide">Load synthetic demo</button>
+        <p class="hint">Bundles are validated strictly and never modified.</p>
+      </section>
+
+      <section class="panel history-panel">
+        <div class="panel-head">
+          <h2>Saved runs</h2>
+          <button id="refresh-runs" class="icon-btn" title="Refresh saved runs" aria-label="Refresh saved runs">↻</button>
+        </div>
+        <div id="run-list" class="run-list"><p class="empty">No saved runs yet.</p></div>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+      <div id="empty-state" class="empty-state">
+        <div class="empty-icon" aria-hidden="true">⌕</div>
+        <h2>Inspect the evidence behind a failure</h2>
+        <p>Upload a bundle or load the synthetic demo to see the verdict, cited records, and what happens when evidence is removed.</p>
+        <div class="empty-points">
+          <span>Deterministic verdicts</span>
+          <span>JSON Pointer citations</span>
+          <span>Clock-aware timelines</span>
+          <span>Counterfactual re-analysis</span>
+        </div>
+      </div>
+
+      <div id="report-view" class="report-view hidden">
+        <div class="verdict-row">
+          <div class="verdict-cluster">
+            <div id="verdict-badge" class="verdict-badge">—</div>
+            <div id="run-meta" class="run-meta"></div>
+          </div>
+          <div class="actions">
+            <button id="save-run" class="primary">Save run</button>
+            <button id="reset-counterfactual" class="secondary hidden">Reset removals</button>
+          </div>
+        </div>
+
+        <div id="synthetic-banner" class="synthetic-banner hidden">Synthetic demo fixture — not a measured Docker capture.</div>
+        <div id="counterfactual-banner" class="counterfactual-banner hidden" aria-live="polite"></div>
+
+        <div class="summary-grid">
+          <article class="panel">
+            <h2>Decision</h2>
+            <p id="verdict-reason" class="lead"></p>
+            <div class="next-check">
+              <span>Next check</span>
+              <p id="next-check"></p>
+            </div>
+          </article>
+          <article class="panel">
+            <h2>Evidence removed</h2>
+            <div id="removed-list" class="removed-list"><p class="empty">None. Remove an evidence pointer to test whether the conclusion still holds.</p></div>
+          </article>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Investigation details">
+          <button class="tab active" data-tab="timeline" role="tab" aria-selected="true">Timeline</button>
+          <button class="tab" data-tab="citations" role="tab" aria-selected="false">Citations</button>
+          <button class="tab" data-tab="limitations" role="tab" aria-selected="false">Limitations</button>
+          <button class="tab" data-tab="raw" role="tab" aria-selected="false">Raw bundle</button>
+        </div>
+
+        <section id="tab-timeline" class="tab-panel active">
+          <div class="panel-head"><h2>Investigation timeline</h2><span class="pill">Clock order as claimed</span></div>
+          <div id="timeline-list" class="timeline"></div>
+        </section>
+
+        <section id="tab-citations" class="tab-panel">
+          <div class="panel-head"><h2>Evidence citations</h2><span class="pill">Resolvable JSON Pointers</span></div>
+          <div id="citation-list" class="citation-list"></div>
+        </section>
+
+        <section id="tab-limitations" class="tab-panel">
+          <div class="panel-head"><h2>Limitations</h2><span class="pill">What the capture cannot prove</span></div>
+          <div id="limitation-list" class="citation-list"></div>
+        </section>
+
+        <section id="tab-raw" class="tab-panel">
+          <div class="panel-head"><h2>Original bundle</h2><span class="pill">Read-only evidence</span></div>
+          <pre id="raw-bundle" class="raw"></pre>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

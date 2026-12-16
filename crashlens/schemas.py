@@ -70,8 +70,43 @@ class SignalEvent(ScopedEvidence):
     ) = None
 
 
+class OomEvent(ScopedEvidence):
+    time_ns: Annotated[int, Field(ge=0, le=MAX_EPOCH_NS)]
+    action: Literal["oom"] = "oom"
+
+
+class ClockProbe(ScopedEvidence):
+    phase: Literal["before_start", "after_finish"]
+    host_before_ns: Annotated[int, Field(ge=0, le=MAX_EPOCH_NS)]
+    daemon_time_ns: Annotated[int, Field(ge=0, le=MAX_EPOCH_NS)]
+    host_after_ns: Annotated[int, Field(ge=0, le=MAX_EPOCH_NS)]
+
+    @model_validator(mode="after")
+    def ordered_probe(self):
+        if self.host_before_ns > self.host_after_ns:
+            raise ValueError("clock probe host timestamps are reversed")
+        return self
+
+
+class CaptureEnvironment(StrictModel):
+    engine_version: str
+    ostype: str
+    architecture: str
+    cgroup_version: str | None = None
+    memory_limit: bool | None = None
+    swap_limit: bool | None = None
+    cpus: Annotated[int, Field(gt=0)] | None = None
+    memory_bytes: Annotated[int, Field(gt=0)] | None = None
+
+
+class Provenance(StrictModel):
+    environment: CaptureEnvironment | None = None
+    image_id: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
+    capture_sha256: HexDigest | None = None
+
+
 class CollectionIssue(ScopedEvidence):
-    source: Literal["signals", "worker", "supervisor"]
+    source: Literal["signals", "oom_events", "clock_probes", "worker", "supervisor"]
     code: Literal["unavailable", "malformed", "stop_unconfirmed"]
 
 
@@ -88,12 +123,16 @@ class IncidentBundle(StrictModel):
     worker: list[WorkerEvent] = Field(default_factory=list, max_length=10_000)
     supervisor: list[SupervisorEvent] = Field(default_factory=list, max_length=10_000)
     signals: list[SignalEvent] = Field(default_factory=list, max_length=10_000)
+    oom_events: list[OomEvent] = Field(default_factory=list, max_length=10_000)
+    clock_probes: list[ClockProbe] = Field(default_factory=list, max_length=64)
     collection_issues: list[CollectionIssue] = Field(default_factory=list, max_length=10_000)
+    provenance: Provenance | None = None
 
     @model_validator(mode="after")
     def single_execution(self):
         sources = (("runtime", [self.runtime]), ("worker", self.worker),
                    ("supervisor", self.supervisor), ("signals", self.signals),
+                   ("oom_events", self.oom_events), ("clock_probes", self.clock_probes),
                    ("collection_issues", self.collection_issues))
         for source, records in sources:
             for i, record in enumerate(records):
@@ -137,3 +176,30 @@ class Investigation(StrictModel):
     citations: list[Citation]
     timeline: list[TimelineEntry]
     limitations: list[Citation]
+
+
+class CounterfactualReport(StrictModel):
+    report_version: Literal[1] = 1
+    removed_pointers: list[str]
+    source_sha256: HexDigest
+    counterfactual_sha256: HexDigest
+    verdict_changed: bool
+    original_verdict: Verdict
+    counterfactual_verdict: Verdict
+    summary: str
+    original: Investigation
+    counterfactual: Investigation
+
+
+class RunSummary(StrictModel):
+    bundle_sha256: HexDigest
+    run_id: Identifier
+    container_id: Identifier
+    verdict: Verdict
+    created_at: str
+
+
+class StoredRun(StrictModel):
+    summary: RunSummary
+    bundle: IncidentBundle
+    report: Investigation

@@ -1,0 +1,375 @@
+const state = {
+  originalRawText: null,
+  originalMeta: null,
+  originalReport: null,
+  currentReport: null,
+  removed: [],
+  counterfactual: null,
+  savedDigest: null,
+};
+
+const $ = (selector) => document.querySelector(selector);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function showToast(message, isError = false) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.className = `toast${isError ? " error" : ""}`;
+  window.clearTimeout(showToast.timer);
+  showToast.timer = window.setTimeout(() => toast.classList.add("hidden"), 3600);
+}
+
+function showError(message) {
+  const banner = $("#error-banner");
+  if (!message) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  banner.textContent = message;
+  banner.classList.remove("hidden");
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!response.ok) {
+    let detail = body && body.detail ? body.detail : body || `Request failed (${response.status})`;
+    if (Array.isArray(detail)) {
+      detail = detail.map((item) => `${(item.loc || []).join(".")}: ${item.msg}`).join("; ");
+    } else if (typeof detail !== "string") {
+      detail = JSON.stringify(detail);
+    }
+    throw new Error(detail);
+  }
+  return body;
+}
+
+function removablePointer(pointer) {
+  if (!pointer || typeof pointer !== "string") return null;
+  const parts = pointer.split("/").slice(1);
+  const arrays = new Set(["worker", "supervisor", "signals", "oom_events", "clock_probes", "collection_issues"]);
+  if (parts.length === 3 && arrays.has(parts[0]) && /^(0|[1-9][0-9]*)$/.test(parts[1])) {
+    return `/${parts[0]}/${parts[1]}`;
+  }
+  if (parts.length === 2 && arrays.has(parts[0]) && /^(0|[1-9][0-9]*)$/.test(parts[1])) return pointer;
+  if (parts.length === 2 && parts[0] === "runtime" &&
+      ["StartedAt", "FinishedAt", "ExitCode", "OOMKilled"].includes(parts[1])) return pointer;
+  if (pointer === "/runtime" || pointer === "/input" || pointer === "/provenance") return pointer;
+  if (parts.length === 2 && parts[0] === "provenance" &&
+      ["capture_sha256", "image_id", "environment"].includes(parts[1])) return pointer;
+  return null;
+}
+
+function formatStamp(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toISOString().replace("T", " ").replace("Z", " UTC");
+}
+
+function formatExactStamp(value) {
+  if (!value) return "—";
+  return value.replace("T", " ").replace("Z", " UTC");
+}
+
+function verdictLabel(verdict) {
+  return {
+    oom: "OOM",
+    deadline: "Deadline",
+    conflicting_evidence: "Conflicting",
+    insufficient_evidence: "Insufficient",
+    healthy: "Healthy",
+  }[verdict] || verdict || "Unknown";
+}
+
+function renderRemoved() {
+  const list = $("#removed-list");
+  list.replaceChildren();
+  if (!state.removed.length) {
+    list.append(el("p", "empty", "None. Remove an evidence pointer to test whether the conclusion still holds."));
+    return;
+  }
+  state.removed.forEach((pointer) => {
+    const chip = el("div", "removed-chip");
+    chip.append(el("span", "", pointer));
+    list.append(chip);
+  });
+}
+
+function renderTimeline(report) {
+  const list = $("#timeline-list");
+  list.replaceChildren();
+  if (!report.timeline.length) {
+    list.append(el("p", "empty", "No timestamped records were captured."));
+    return;
+  }
+  report.timeline.forEach((entry) => {
+    const item = el("div", `timeline-item ${entry.kind}`);
+    item.append(el("div", "timeline-time", formatExactStamp(entry.at)));
+    item.append(el("div", "clock-badge", entry.clock.replace("_", " ")));
+    const main = el("div");
+    main.append(el("div", "timeline-kind", entry.kind.replaceAll("_", " ")));
+    main.append(el("div", "timeline-pointer", entry.pointer));
+    item.append(main);
+    const pointer = removablePointer(entry.pointer);
+    if (pointer) {
+      const button = el("button", "ghost", "Remove");
+      button.title = `Re-analyze without ${pointer}`;
+      button.disabled = state.removed.length > 0;
+      button.addEventListener("click", () => removeEvidence(pointer));
+      item.append(button);
+    } else {
+      item.append(el("span"));
+    }
+    list.append(item);
+  });
+}
+
+function renderCitations(report, target, className, emptyText) {
+  const list = $(target);
+  list.replaceChildren();
+  if (!report.length) {
+    list.append(el("p", "empty", emptyText));
+    return;
+  }
+  report.forEach((citation) => {
+    const item = el("div", `citation-item ${className}`);
+    item.append(el("div", "citation-pointer", citation.pointer));
+    item.append(el("div", "citation-observation", citation.observation));
+    const pointer = removablePointer(citation.pointer);
+    if (pointer) {
+      const button = el("button", "ghost", "Remove");
+      button.title = `Re-analyze without ${pointer}`;
+      button.disabled = state.removed.length > 0;
+      button.addEventListener("click", () => removeEvidence(pointer));
+      item.append(button);
+    } else {
+      item.append(el("span"));
+    }
+    list.append(item);
+  });
+}
+
+function renderReport() {
+  const report = state.currentReport;
+  if (!report || !state.originalRawText) return;
+  $("#empty-state").classList.add("hidden");
+  $("#report-view").classList.remove("hidden");
+
+  const badge = $("#verdict-badge");
+  badge.className = `verdict-badge ${report.verdict}`;
+  badge.textContent = verdictLabel(report.verdict);
+
+  const meta = $("#run-meta");
+  meta.replaceChildren();
+  meta.append(el("div", "", "Run "), el("code", "", report.run_id));
+  meta.append(el("div", "", "Container "), el("code", "", report.container_id));
+
+  const scenario = state.originalMeta && state.originalMeta.scenario;
+  const synthetic = typeof scenario === "string" && scenario.toLowerCase().includes("synthetic");
+  $("#synthetic-banner").classList.toggle("hidden", !synthetic);
+
+  $("#verdict-reason").textContent = report.reason;
+  $("#next-check").textContent = report.next_check;
+  renderRemoved();
+
+  const banner = $("#counterfactual-banner");
+  if (state.removed.length && state.counterfactual) {
+    banner.classList.remove("hidden");
+    banner.classList.toggle("unchanged", !state.counterfactual.verdict_changed);
+    banner.replaceChildren();
+    banner.append(el("strong", "", state.counterfactual.verdict_changed ? "Conclusion changed. " : "Conclusion unchanged. "));
+    banner.append(document.createTextNode(state.counterfactual.summary));
+  } else {
+    banner.classList.add("hidden");
+  }
+
+  $("#reset-counterfactual").classList.toggle("hidden", !state.removed.length);
+  $("#save-run").disabled = Boolean(state.savedDigest);
+  $("#save-run").textContent = state.savedDigest ? "Saved" : "Save run";
+
+  renderTimeline(report);
+  renderCitations(report.citations, "#citation-list", "", "No citations were produced.");
+  renderCitations(report.limitations, "#limitation-list", "limitation", "No limitations were reported.");
+  $("#raw-bundle").textContent = state.originalRawText;
+}
+
+function setBundleAndReport(rawText, report, savedDigest = null) {
+  state.originalRawText = rawText;
+  state.originalMeta = JSON.parse(rawText);
+  state.originalReport = report;
+  state.currentReport = report;
+  state.removed = [];
+  state.counterfactual = null;
+  state.savedDigest = savedDigest;
+  showError("");
+  renderReport();
+}
+
+async function analyzeRaw(rawText) {
+  try {
+    JSON.parse(rawText);
+  } catch (error) {
+    showError(`Invalid JSON: ${error.message}`);
+    return;
+  }
+  try {
+    const report = await api("/api/v1/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: rawText,
+    });
+    setBundleAndReport(rawText, report);
+    showToast(`Analyzed ${report.run_id.slice(0, 12)} — ${verdictLabel(report.verdict)}`);
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function removeEvidence(pointer) {
+  if (!state.originalRawText || state.removed.length) return;
+  const params = new URLSearchParams();
+  params.append("without", pointer);
+  try {
+    const result = await api(`/api/v1/counterfactual?${params.toString()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: state.originalRawText,
+    });
+    state.removed = [pointer];
+    state.counterfactual = result;
+    state.currentReport = result.counterfactual;
+    state.savedDigest = null;
+    renderReport();
+    showToast(result.verdict_changed ? "Verdict changed" : "Verdict unchanged");
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+function resetCounterfactual() {
+  if (!state.originalReport) return;
+  state.currentReport = state.originalReport;
+  state.removed = [];
+  state.counterfactual = null;
+  renderReport();
+}
+
+async function saveRun() {
+  if (!state.originalRawText || state.savedDigest) return;
+  try {
+    const stored = await api("/api/v1/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: state.originalRawText,
+    });
+    state.savedDigest = stored.summary.bundle_sha256;
+    renderReport();
+    await refreshRuns();
+    showToast("Saved run to history");
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function refreshRuns() {
+  const list = $("#run-list");
+  try {
+    const runs = await api("/api/v1/runs");
+    list.replaceChildren();
+    if (!runs.length) {
+      list.append(el("p", "empty", "No saved runs yet."));
+      return;
+    }
+    runs.forEach((run) => {
+      const button = el("button", "run-item");
+      if (run.bundle_sha256 === state.savedDigest) button.classList.add("active");
+      const text = el("div");
+      text.append(el("div", "", run.run_id.slice(0, 16)));
+      text.append(el("small", "", `${formatStamp(run.created_at)} · ${run.bundle_sha256.slice(0, 12)}`));
+      const verdict = el("span", `mini-verdict verdict-badge ${run.verdict}`, verdictLabel(run.verdict));
+      verdict.style.padding = "4px 8px";
+      verdict.style.fontSize = "9px";
+      button.append(text, verdict);
+      button.addEventListener("click", async () => {
+        try {
+          const stored = await api(`/api/v1/runs/${run.bundle_sha256}`);
+          const rawResponse = await fetch(`/api/v1/runs/${run.bundle_sha256}/bundle`, { cache: "no-store" });
+          if (!rawResponse.ok) throw new Error("Could not load the saved bundle.");
+          setBundleAndReport(await rawResponse.text(), stored.report, run.bundle_sha256);
+          await refreshRuns();
+        } catch (error) {
+          showError(error.message);
+        }
+      });
+      list.append(button);
+    });
+  } catch (error) {
+    list.replaceChildren(el("p", "empty", error.message));
+  }
+}
+
+function bindEvents() {
+  $("#bundle-file").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      showError("Bundle exceeds the 8 MiB limit.");
+      return;
+    }
+    await analyzeRaw(await file.text());
+    event.target.value = "";
+  });
+
+  $("#load-sample").addEventListener("click", async () => {
+    try {
+      const response = await fetch(`/sample-deadline.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not load the synthetic demo.");
+      await analyzeRaw(await response.text());
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+
+  $("#save-run").addEventListener("click", saveRun);
+  $("#reset-counterfactual").addEventListener("click", resetCounterfactual);
+  $("#refresh-runs").addEventListener("click", refreshRuns);
+
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((other) => {
+        other.classList.toggle("active", other === tab);
+        other.setAttribute("aria-selected", other === tab ? "true" : "false");
+      });
+      document.querySelectorAll(".tab-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === `tab-${tab.dataset.tab}`);
+      });
+    });
+  });
+}
+
+async function init() {
+  bindEvents();
+  const status = $("#api-status");
+  try {
+    await api("/healthz");
+    status.textContent = "API online";
+    status.classList.add("online");
+  } catch (error) {
+    status.textContent = "API offline";
+    status.classList.add("offline");
+    showError(error.message);
+  }
+  await refreshRuns();
+}
+
+init();

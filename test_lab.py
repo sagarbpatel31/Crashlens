@@ -35,6 +35,18 @@ class LabTests(unittest.TestCase):
                                                False, state]), patch("lab.docker", return_value=""):
             self.assertIsNone(lab.capture("image", 48, 15)["runtime"]["OOMKilled"])
 
+    def test_worker_silent_exit_and_sigterm_modes(self):
+        from worker.worker import main
+        import os
+        import signal
+        events = []
+        self.assertEqual(main("silent137", events.append, lambda _: None), 137)
+        self.assertEqual([e["kind"] for e in events], ["warning", "progress"])
+        events = []
+        with patch("worker.worker.os.kill") as kill:
+            self.assertEqual(main("sigterm", events.append, lambda _: None), 143)
+            kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+
     def test_signal_order_matters_even_with_ack(self):
         from verify import ordered_stop
         def stamp(second):

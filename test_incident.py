@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from crashlens import IncidentBundle, Verdict, analyze
 from crashlens.__main__ import load_bundle
+from crashlens.provenance import bundle_sha256
 from crashlens.timebase import epoch_ns
 from crashlens.workload import EXPECTED_OUTPUT
 
@@ -191,6 +192,88 @@ class EngineTests(unittest.TestCase):
         self.assertIs(result.verdict, Verdict.HEALTHY)
         self.assertTrue(any(c.pointer == "/worker/1/at" for c in result.limitations))
 
+    def test_clock_probes_resolve_measured_skew_with_conservative_bounds(self):
+        bundle = synthetic_deadline()
+        bundle["signals"][0]["time_ns"] = epoch_ns(FINISH) - 2_000_000
+        bundle["supervisor"][0]["at"] = "2026-12-14T20:00:02.001600000Z"
+        bundle["supervisor"][1]["at"] = "2026-12-14T20:00:02.021600000Z"
+        bundle["clock_probes"] = [
+            {"phase": phase, "host_before_ns": before, "daemon_time_ns": before + 2_000_000 - 17_000_000,
+             "host_after_ns": before + 4_000_000}
+            for phase, before in (("before_start", epoch_ns(START) - 10_000_000),
+                                  ("after_finish", epoch_ns(FINISH) + 10_000_000))
+        ]
+        result = investigate(bundle)
+        self.assertIs(result.verdict, Verdict.DEADLINE)
+        self.assertTrue(any(c.pointer.startswith("/clock_probes/") for c in result.citations))
+
+    def test_clock_uncertainty_that_overlaps_ordering_abstains(self):
+        bundle = synthetic_deadline()
+        bundle["signals"][0]["time_ns"] = epoch_ns(FINISH) - 2_000_000
+        bundle["supervisor"][0]["at"] = "2026-12-14T20:00:02.001600000Z"
+        bundle["supervisor"][1]["at"] = "2026-12-14T20:00:02.021600000Z"
+        before = epoch_ns(START) - 100_000_000
+        bundle["clock_probes"] = [
+            {"phase": "before_start", "host_before_ns": before,
+             "daemon_time_ns": before + 20_000_000 - 17_000_000, "host_after_ns": before + 40_000_000}
+        ]
+        result = investigate(bundle)
+        self.assertIs(result.verdict, Verdict.INSUFFICIENT)
+        self.assertIn("Clock uncertainty", result.reason)
+
+    def test_disagreeing_clock_probes_abstain(self):
+        bundle = synthetic_deadline()
+        before = epoch_ns(START) - 100_000_000
+        bundle["clock_probes"] = [
+            {"phase": "before_start", "host_before_ns": before,
+             "daemon_time_ns": before + 2_000_000 - 17_000_000, "host_after_ns": before + 4_000_000},
+            {"phase": "after_finish", "host_before_ns": before + 2_000_000_000,
+             "daemon_time_ns": before + 2_000_000_000 + 1_000_000 - 5_000_000,
+             "host_after_ns": before + 2_000_000_000 + 2_000_000},
+        ]
+        result = investigate(bundle)
+        self.assertIs(result.verdict, Verdict.INSUFFICIENT)
+        self.assertIn("Clock probes disagree", result.reason)
+
+    def test_oom_event_corroborates_or_supplies_runtime_attribution(self):
+        for oom in (True, None):
+            bundle = synthetic(oom=oom)
+            bundle["oom_events"] = [{"time_ns": epoch_ns(START) + 100}]
+            with self.subTest(oom=oom):
+                result = investigate(bundle)
+                self.assertIs(result.verdict, Verdict.OOM)
+                self.assertIn("/oom_events/0", [c.pointer for c in result.citations])
+                self.assertIn("oom", [e.kind for e in result.timeline])
+
+    def test_oom_event_conflicts_with_false_attribution_or_success(self):
+        bundle = synthetic(oom=False)
+        bundle["oom_events"] = [{"time_ns": epoch_ns(START) + 100}]
+        self.assertIs(investigate(bundle).verdict, Verdict.CONFLICTING)
+        healthy = synthetic_healthy()
+        healthy["oom_events"] = [{"time_ns": epoch_ns(START) + 100}]
+        self.assertIs(investigate(healthy).verdict, Verdict.CONFLICTING)
+        deadline = synthetic_deadline(False)
+        deadline["oom_events"] = [{"time_ns": epoch_ns(START) + 100}]
+        self.assertIs(investigate(deadline).verdict, Verdict.CONFLICTING)
+
+    def test_oom_event_outside_window_is_a_limitation(self):
+        bundle = synthetic(oom=True)
+        bundle["oom_events"] = [{"time_ns": epoch_ns(START) - 1}]
+        result = investigate(bundle)
+        self.assertIs(result.verdict, Verdict.OOM)
+        self.assertTrue(any(c.pointer == "/oom_events" for c in result.limitations))
+
+    def test_oom_event_emitted_just_after_finish_corroborates_within_grace(self):
+        bundle = synthetic(oom=None)
+        bundle["oom_events"] = [{"time_ns": epoch_ns(FINISH) + 2_500_000}]
+        result = investigate(bundle)
+        self.assertIs(result.verdict, Verdict.OOM)
+        self.assertIn("/oom_events/0", [c.pointer for c in result.citations])
+        bundle["oom_events"][0]["time_ns"] = epoch_ns(FINISH) + 2_000_000_000
+        late = investigate(bundle)
+        self.assertIs(late.verdict, Verdict.INSUFFICIENT)
+        self.assertTrue(any(c.pointer == "/oom_events" for c in late.limitations))
+
     def test_conflicting_completions(self):
         bundle = synthetic_healthy()
         bundle["worker"].append({**bundle["worker"][-1], "checksum": "0" * 64})
@@ -255,6 +338,41 @@ class SchemaTests(unittest.TestCase):
                 record[field] = "other"
                 with self.subTest(source=source, field=field), self.assertRaisesRegex(ValidationError, "mixed execution"):
                     investigate(bundle)
+
+    def test_oom_events_and_clock_probes_are_scoped_and_validated(self):
+        bundle = synthetic(oom=True)
+        bundle["oom_events"] = [{"time_ns": epoch_ns(START) + 1}]
+        bundle["clock_probes"] = [{"phase": "before_start", "host_before_ns": 10,
+                                    "daemon_time_ns": 20, "host_after_ns": 30}]
+        self.assertIs(investigate(bundle).verdict, Verdict.OOM)
+        for source, field in (("oom_events", "time_ns"), ("clock_probes", "daemon_time_ns")):
+            broken = copy.deepcopy(bundle)
+            broken[source][0][field] = 10**40
+            with self.subTest(source=source), self.assertRaises(ValidationError):
+                investigate(broken)
+            broken = copy.deepcopy(bundle)
+            broken[source][0]["run_id"] = "other"
+            with self.subTest(source=source), self.assertRaisesRegex(ValidationError, "mixed execution"):
+                investigate(broken)
+        broken = copy.deepcopy(bundle)
+        broken["clock_probes"][0]["host_before_ns"] = 31
+        with self.assertRaises(ValidationError):
+            investigate(broken)
+
+    def test_capture_digest_detects_tampering(self):
+        raw = synthetic_healthy()
+        raw["provenance"] = {"environment": {
+            "engine_version": "test", "ostype": "linux", "architecture": "test",
+            "cgroup_version": "2", "memory_limit": True, "swap_limit": True,
+            "cpus": 2, "memory_bytes": 1 << 30},
+            "image_id": "sha256:" + "0" * 64}
+        model = IncidentBundle.model_validate(raw)
+        model.provenance.capture_sha256 = bundle_sha256(model)
+        payload = model.model_dump(mode="json")
+        self.assertEqual(load_bundle(io.BytesIO(json.dumps(payload).encode())), model)
+        payload["worker"][-1]["records"] = 95
+        with self.assertRaisesRegex(ValueError, "capture digest"):
+            load_bundle(io.BytesIO(json.dumps(payload).encode()))
 
     def test_bad_event_payloads_rejected(self):
         for source, field, value in (("signals", "time_ns", "100"), ("signals", "signal", True),
