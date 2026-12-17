@@ -92,6 +92,37 @@
           </article>
         </div>
 
+        <article class="panel briefing-panel">
+          <div class="panel-head">
+            <h2>Fireworks operator briefing</h2>
+            <span class="pill">AI explanation · verdict fixed</span>
+          </div>
+          <p id="briefing-empty" class="empty">Generate a grounded operator summary and remediation checklist. Fireworks explains the evidence; it cannot change the verdict.</p>
+          <button id="generate-briefing" class="primary">Generate briefing</button>
+          <div id="briefing-content" class="briefing-content hidden">
+            <div id="briefing-meta" class="briefing-meta"></div>
+            <p id="briefing-summary" class="lead"></p>
+            <div class="briefing-grid">
+              <div>
+                <h3>Operational impact</h3>
+                <p id="briefing-impact"></p>
+              </div>
+              <div>
+                <h3>Remediation checklist</h3>
+                <ol id="briefing-steps"></ol>
+              </div>
+            </div>
+            <div>
+              <h3>Caveats</h3>
+              <ul id="briefing-caveats"></ul>
+            </div>
+            <div>
+              <h3>Grounded evidence pointers</h3>
+              <div id="briefing-pointers" class="pointer-chips"></div>
+            </div>
+          </div>
+        </article>
+
         <div class="tabs" role="tablist" aria-label="Investigation details">
           <button class="tab active" data-tab="timeline" role="tab" aria-selected="true">Timeline</button>
           <button class="tab" data-tab="citations" role="tab" aria-selected="false">Citations</button>

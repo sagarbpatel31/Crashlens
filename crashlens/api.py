@@ -9,9 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from . import EvidenceRemovalError, IncidentBundle, Investigation, analyze, evaluate_counterfactual
+from . import EvidenceRemovalError, IncidentBundle, Investigation, analyze, evaluate_counterfactual, remove_evidence
+from .briefing import BriefingError, BriefingUnavailable, generate_briefing
 from .__main__ import MAX_BUNDLE_BYTES, parse_bundle_bytes
-from .schemas import CounterfactualReport, RunSummary, StoredRun
+from .schemas import CounterfactualReport, OperatorBriefing, RunSummary, StoredRun
 from .store import RunStore
 
 
@@ -59,7 +60,8 @@ def create_app(db_path=None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz():
-        return {"status": "ok", "report_version": 1, "auth_required": bool(api_key)}
+        return {"status": "ok", "report_version": 1, "auth_required": bool(api_key),
+                "ai_briefing": bool(os.getenv("FIREWORKS_API_KEY"))}
 
     @app.get("/api/v1/schema/bundle", dependencies=auth)
     def bundle_schema():
@@ -87,6 +89,21 @@ def create_app(db_path=None) -> FastAPI:
             return evaluate_counterfactual(bundle, pointers)
         except EvidenceRemovalError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.post("/api/v1/briefing", response_model=OperatorBriefing, dependencies=auth)
+    async def briefing(request: Request):
+        pointers = request.query_params.getlist("without")
+        bundle = await read_bundle(request)
+        try:
+            derived = remove_evidence(bundle, pointers) if pointers else bundle
+            report = analyze(derived)
+            return generate_briefing(derived, report, removed_pointers=pointers)
+        except EvidenceRemovalError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except BriefingUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
+        except BriefingError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
 
     @app.post("/api/v1/runs", response_model=StoredRun, status_code=201, dependencies=auth)
     async def save_run(request: Request):

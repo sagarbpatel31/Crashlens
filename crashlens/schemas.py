@@ -203,3 +203,25 @@ class StoredRun(StrictModel):
     summary: RunSummary
     bundle: IncidentBundle
     report: Investigation
+
+
+class AiUsage(StrictModel):
+    prompt_tokens: Annotated[int, Field(ge=0)] | None = None
+    completion_tokens: Annotated[int, Field(ge=0)] | None = None
+    total_tokens: Annotated[int, Field(ge=0)] | None = None
+
+
+class OperatorBriefing(StrictModel):
+    briefing_version: Literal[1] = 1
+    provider: Literal["fireworks"] = "fireworks"
+    model: str
+    verdict: Verdict
+    bundle_sha256: HexDigest
+    removed_pointers: list[str] = Field(default_factory=list)
+    summary: str
+    impact: str
+    remediation_steps: list[str] = Field(min_length=1, max_length=10)
+    caveats: list[str] = Field(max_length=10)
+    cited_pointers: list[str] = Field(max_length=20)
+    latency_ms: Annotated[int, Field(ge=0)]
+    usage: AiUsage | None = None

@@ -7,6 +7,8 @@ const state = {
   counterfactual: null,
   savedDigest: null,
   apiKey: sessionStorage.getItem("crashlens-api-key") || "",
+  briefing: null,
+  aiAvailable: false,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -236,6 +238,64 @@ function renderReport() {
   renderCitations(report.citations, "#citation-list", "", "No citations were produced.");
   renderCitations(report.limitations, "#limitation-list", "limitation", "No limitations were reported.");
   $("#raw-bundle").textContent = state.originalRawText;
+  renderBriefing();
+}
+
+function renderBriefing() {
+  const empty = $("#briefing-empty");
+  const button = $("#generate-briefing");
+  const content = $("#briefing-content");
+  if (!state.briefing) {
+    content.classList.add("hidden");
+    empty.classList.remove("hidden");
+    if (state.aiAvailable) {
+      empty.textContent = "Generate a grounded operator summary and remediation checklist. Fireworks explains the evidence; it cannot change the verdict.";
+      button.textContent = "Generate briefing";
+      button.disabled = false;
+    } else {
+      empty.textContent = "Fireworks briefing is not configured on this server. Set FIREWORKS_API_KEY to enable grounded operator briefings.";
+      button.textContent = "Fireworks not configured";
+      button.disabled = true;
+    }
+    return;
+  }
+  const briefing = state.briefing;
+  empty.classList.add("hidden");
+  content.classList.remove("hidden");
+  button.textContent = "Regenerate briefing";
+  button.disabled = false;
+  const metaParts = [
+    "Fireworks",
+    briefing.model,
+    `${briefing.latency_ms} ms`,
+    `Verdict fixed: ${verdictLabel(briefing.verdict)}`,
+  ];
+  if (briefing.usage && briefing.usage.total_tokens !== null && briefing.usage.total_tokens !== undefined) {
+    metaParts.push(`${briefing.usage.total_tokens} tokens`);
+  }
+  if (briefing.removed_pointers && briefing.removed_pointers.length) {
+    metaParts.push(`Counterfactual: ${briefing.removed_pointers.join(", ")}`);
+  }
+  $("#briefing-meta").textContent = metaParts.join(" · ");
+  $("#briefing-summary").textContent = briefing.summary;
+  $("#briefing-impact").textContent = briefing.impact;
+  const steps = $("#briefing-steps");
+  steps.replaceChildren();
+  briefing.remediation_steps.forEach((step) => steps.append(el("li", "", step)));
+  const caveats = $("#briefing-caveats");
+  caveats.replaceChildren();
+  if (briefing.caveats.length) {
+    briefing.caveats.forEach((caveat) => caveats.append(el("li", "", caveat)));
+  } else {
+    caveats.append(el("li", "", "No additional caveats reported."));
+  }
+  const pointers = $("#briefing-pointers");
+  pointers.replaceChildren();
+  if (briefing.cited_pointers.length) {
+    briefing.cited_pointers.forEach((pointer) => pointers.append(el("span", "pointer-chip", pointer)));
+  } else {
+    pointers.append(el("span", "empty", "No evidence pointers cited."));
+  }
 }
 
 function setBundleAndReport(rawText, report, savedDigest = null) {
@@ -246,6 +306,7 @@ function setBundleAndReport(rawText, report, savedDigest = null) {
   state.removed = [];
   state.counterfactual = null;
   state.savedDigest = savedDigest;
+  state.briefing = null;
   showError("");
   renderReport();
 }
@@ -288,6 +349,7 @@ async function applyRemovals(pointers) {
     state.counterfactual = result;
     state.currentReport = result.counterfactual;
     state.savedDigest = null;
+    state.briefing = null;
     renderReport();
     showToast(result.verdict_changed ? "Verdict changed" : "Verdict unchanged");
   } catch (error) {
@@ -314,7 +376,31 @@ function resetCounterfactual() {
   state.currentReport = state.originalReport;
   state.removed = [];
   state.counterfactual = null;
+  state.briefing = null;
   renderReport();
+}
+
+async function generateBriefing() {
+  if (!state.originalRawText || !state.aiAvailable) return;
+  const params = new URLSearchParams();
+  state.removed.forEach((pointer) => params.append("without", pointer));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  const button = $("#generate-briefing");
+  button.disabled = true;
+  button.textContent = "Generating briefing…";
+  try {
+    state.briefing = await api(`/api/v1/briefing${suffix}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: state.originalRawText,
+    });
+    renderBriefing();
+    showToast("Fireworks briefing generated");
+  } catch (error) {
+    state.briefing = null;
+    renderBriefing();
+    showError(error.message);
+  }
 }
 
 async function saveRun() {
@@ -393,6 +479,7 @@ function bindEvents() {
   });
 
   $("#save-run").addEventListener("click", saveRun);
+  $("#generate-briefing").addEventListener("click", generateBriefing);
   $("#reset-counterfactual").addEventListener("click", resetCounterfactual);
   $("#refresh-runs").addEventListener("click", refreshRuns);
 
@@ -427,6 +514,7 @@ async function init() {
   const status = $("#api-status");
   try {
     const health = await api("/healthz");
+    state.aiAvailable = Boolean(health.ai_briefing);
     status.textContent = "API online";
     status.classList.add("online");
     if (health.auth_required) {

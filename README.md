@@ -101,6 +101,8 @@ Open <http://127.0.0.1:8765/> for the dashboard. The same server exposes:
 - `POST /api/v1/analyze` — raw bundle JSON in, `Investigation` out;
 - `POST /api/v1/counterfactual?without=/signals/0` — raw bundle JSON in,
   `CounterfactualReport` out; repeat `without` for multiple pointers;
+- `POST /api/v1/briefing` — deterministic analysis plus an optional grounded
+  Fireworks operator briefing; repeat `without` for counterfactual briefings;
 - `POST /api/v1/runs` — analyze and save by canonical bundle hash;
 - `GET /api/v1/runs` — saved run summaries;
 - `GET /api/v1/runs/{sha256}` — stored bundle and report;
@@ -115,7 +117,7 @@ The frontend preserves the original JSON text end-to-end so JavaScript never
 rounds nanosecond integers before submitting analysis or counterfactuals.
 
 Set `CRASHLENS_API_KEY` to require `X-API-Key` on every `/api/v1/*` endpoint.
-`GET /healthz` reports `auth_required` without exposing the key, and static
+`GET /healthz` reports `auth_required` and `ai_briefing` without exposing keys, and static
 frontend assets remain public. When configured, the dashboard shows a session-only
 API-key field and sends the header automatically. Leave the variable unset for
 local, unauthenticated development.
@@ -127,13 +129,44 @@ mapped back to the original capture when evidence has already been removed.
 `frontend/sample-deadline.json` is explicitly labeled as a synthetic demo, not a
 measured capture.
 
+### Fireworks operator briefing
+
+CrashLens separates **deterministic diagnosis** from **AI explanation**. The
+engine decides the verdict, citations, limitations, and next check. When
+`FIREWORKS_API_KEY` is configured, Fireworks generates an operator briefing from
+that report only:
+
+```sh
+export FIREWORKS_API_KEY=...
+export FIREWORKS_MODEL=accounts/fireworks/models/glm-5p3-flash  # optional override
+python -m uvicorn crashlens.api:app --host 127.0.0.1 --port 8765
+```
+
+The request sends the verdict, reason, next check, citations, limitations, and a
+bounded timeline subset to the Fireworks chat-completions API with structured
+JSON output. It does **not** send scenario labels, resource settings, warning
+text, or the raw bundle. The response is validated by Pydantic, the verdict is
+always copied from the deterministic report, and any cited JSON Pointer not
+already present in the report is rejected. The result includes model, latency,
+token usage, remediation steps, caveats, and cited pointers.
+
+If no key is configured, deterministic analysis and counterfactuals work
+normally, `/healthz` reports `ai_briefing: false`, and the dashboard disables the
+briefing button with a clear configuration message. When configured, the
+dashboard shows a **Fireworks operator briefing** panel with summary, impact,
+remediation checklist, caveats, and grounded pointer chips. Briefings reset when
+evidence changes and can be regenerated for the current counterfactual state.
+
 ### Container and CI
 
 ```sh
 docker build -t crashlens .
-docker run --rm -p 8765:8765 -e CRASHLENS_API_KEY=change-me crashlens
+docker run --rm -p 8765:8765 \
+  -e CRASHLENS_API_KEY=change-me \
+  -e FIREWORKS_API_KEY=your-fireworks-key \
+  crashlens
 # or
-CRASHLENS_API_KEY=change-me docker compose up --build
+CRASHLENS_API_KEY=change-me FIREWORKS_API_KEY=your-fireworks-key docker compose up --build
 ```
 
 The application image runs as non-root user `crashlens`, stores SQLite under

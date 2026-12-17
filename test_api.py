@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 from crashlens import IncidentBundle
 from crashlens.api import create_app
+from crashlens.briefing import BriefingError
+from crashlens.provenance import bundle_sha256 as _bundle_sha256
+from crashlens.schemas import AiUsage, OperatorBriefing, Verdict
 from crashlens.provenance import bundle_sha256
 from test_incident import synthetic_deadline, synthetic_healthy
 
@@ -40,7 +43,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(analyzed.json()["verdict"], "deadline")
 
     def test_health_and_schemas(self):
-        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False})
+        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False, "ai_briefing": False})
         bundle = self.client.get("/api/v1/schema/bundle").json()
         self.assertIn("IncidentBundle", bundle["title"])
         self.assertIn("clock_probes", bundle["properties"])
@@ -117,13 +120,53 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(raw.json()["signals"][0]["time_ns"], payload["signals"][0]["time_ns"])
         self.assertEqual(self.client.get("/api/v1/runs/" + "0" * 64).status_code, 404)
 
+    def test_briefing_endpoint_reports_unavailable_and_error_states(self):
+        import os
+        from unittest.mock import patch
+        payload = json.dumps(synthetic_deadline())
+        with patch.dict(os.environ, {"FIREWORKS_API_KEY": ""}, clear=False):
+            response = self.client.post("/api/v1/briefing", content=payload)
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("FIREWORKS_API_KEY", response.json()["detail"])
+        with patch("crashlens.api.generate_briefing", side_effect=BriefingError("upstream failure")):
+            response = self.client.post("/api/v1/briefing", content=payload)
+            self.assertEqual(response.status_code, 502)
+        self.assertEqual(self.client.post("/api/v1/briefing?without=/run_id", content=payload).status_code, 422)
+
+    def test_briefing_endpoint_preserves_verdict_and_counterfactual(self):
+        from unittest.mock import patch
+        payload = json.dumps(synthetic_deadline())
+        captured = {}
+
+        def fake(bundle, report, removed_pointers=None):
+            captured["bundle"] = bundle
+            captured["report"] = report
+            captured["removed"] = removed_pointers
+            return OperatorBriefing(
+                model="test-model", verdict=report.verdict, bundle_sha256=_bundle_sha256(bundle),
+                removed_pointers=removed_pointers or [], summary="Grounded summary.",
+                impact="Grounded impact.", remediation_steps=["Check timing."],
+                caveats=[], cited_pointers=[report.citations[0].pointer], latency_ms=1,
+                usage=AiUsage(total_tokens=10),
+            )
+
+        with patch("crashlens.api.generate_briefing", side_effect=fake):
+            response = self.client.post("/api/v1/briefing?without=/signals/0", content=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["verdict"], "insufficient_evidence")
+        self.assertEqual(captured["removed"], ["/signals/0"])
+        self.assertIs(captured["report"].verdict, Verdict.INSUFFICIENT)
+        self.assertNotIn("signal", [e.kind for e in captured["report"].timeline])
+
     def test_optional_api_key_protects_api_but_not_static_frontend(self):
         import os
         from unittest.mock import patch
         with patch.dict(os.environ, {"CRASHLENS_API_KEY": "test-secret"}):
             app = create_app(Path(self.temp.name) / "secured.sqlite3")
             with TestClient(app) as client:
-                self.assertEqual(client.get("/healthz").json()["auth_required"], True)
+                health = client.get("/healthz").json()
+                self.assertEqual(health["auth_required"], True)
+                self.assertEqual(health["ai_briefing"], False)
                 self.assertEqual(client.get("/").status_code, 200)
                 payload = json.dumps(synthetic_deadline())
                 self.assertEqual(client.post("/api/v1/analyze", content=payload).status_code, 401)

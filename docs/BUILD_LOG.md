@@ -332,3 +332,60 @@ or signed attestation.
 - Clock probes still cannot repair a VM clock jump that occurs between probes.
 - OOM-event grace remains an observed daemon emission delay, not a universal rule.
 - V1 still lacks a per-request stop correlation token and signed remote attestation.
+
+## 2026-12-17 (America/Los_Angeles) — grounded Fireworks operator briefings
+
+- **Task:** Add a Fireworks-powered explanation layer that strengthens the
+  buildathon demo without allowing AI to override deterministic evidence.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `b90200a`; these changes are in the working tree.
+
+### Design
+
+- `crashlens.briefing` calls Fireworks' OpenAI-compatible chat-completions
+  endpoint with `response_format` JSON schema. Default model is
+  `accounts/fireworks/models/glm-5p3-flash`, overridable with `FIREWORKS_MODEL`;
+  `FIREWORKS_BASE_URL` is also overridable.
+- The evidence package contains only deterministic report fields: verdict,
+  reason, next check, citations, limitations, and a bounded timeline subset
+  (first/last 30 events when longer than 60). It does not include scenario labels,
+  resource settings, warning text, or the raw bundle.
+- The returned draft is validated strictly by Pydantic. The final verdict and
+  canonical bundle hash are copied from the deterministic report, never from the
+  model. Any cited JSON Pointer not already present in the report is rejected.
+- `POST /api/v1/briefing` (optional repeated `without` pointers) returns a
+  `OperatorBriefing` with summary, impact, remediation checklist, caveats,
+  validated cited pointers, model, latency, and token usage.
+- Missing `FIREWORKS_API_KEY` returns 503; upstream/payload errors return 502;
+  invalid removal pointers return 422. Deterministic analysis remains unaffected.
+- Dashboard adds a **Fireworks operator briefing** panel with an explicit
+  "AI explanation · verdict fixed" label, generation/regeneration control,
+  remediation checklist, caveats, and pointer chips. Briefings reset when the
+  analyzed evidence or counterfactual state changes. Without a key, the control
+  is disabled with a clear configuration message.
+
+### Validation
+
+No real `FIREWORKS_API_KEY` was available in this environment, so no external
+Fireworks inference was claimed or measured. The real HTTP integration path was
+tested against a local Fireworks-compatible server and mocked HTTP transport.
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 73 discovered; 72 passed, opt-in Docker test skipped. |
+| Full suite with Docker | 73/73 passed in 26.545 s. |
+| Briefing unit tests | Verified request URL, bearer header, model override, JSON-schema response format, absence of scenario/settings/warning text, verdict immutability, bundle hash binding, usage/latency, unknown-pointer rejection, invalid payload rejection, and HTTP error handling. |
+| Briefing API E2E | Real deadline capture → `deadline` briefing; `?without=/signals/0` → `insufficient_evidence` briefing with removed pointer recorded; unconfigured mode returned 503; upstream failure returned 502. |
+| Browser E2E | Fake Fireworks endpoint: briefing rendered with model, latency, 180 tokens, two remediation steps, pointer chips, and fixed Deadline verdict; counterfactual reset and regenerated briefing showed fixed Insufficient verdict plus `/signals/0`. Unconfigured fallback showed disabled button and `FIREWORKS_API_KEY` guidance. |
+| Container E2E | Rebuilt `crashlens-app:e2e`; container reached local Fireworks-compatible endpoint via `host.docker.internal`; health reported `ai_briefing=true`; deadline and counterfactual briefings returned 200; ran as `crashlens`, health `healthy`; container removed. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+- Real Fireworks model behavior, latency, cost, and structured-output reliability
+  still require validation with a live key.
+- The briefing is generative prose and may still contain unsupported wording;
+  deterministic verdicts, citations, and limitations remain authoritative.
+- Existing limits remain: one shared API key, no persistent rate limiting, VM
+  clock jumps between probes, observed OOM-event grace, and no stop correlation
+  token or signed attestation.
