@@ -249,3 +249,41 @@ Clock probes bound local clock disagreement but cannot correct a clock that jump
 between probes; such captures abstain when ordering matters. V1 still lacks a
 per-request stop correlation token and signed attestation. OOM-event grace is an
 observed daemon emission delay, not a universal timing guarantee.
+
+## 2026-12-16 (America/Los_Angeles) — full end-to-end verification
+
+- **Task:** Exercise the complete system end to end: analyzer/CLI, real Docker
+  captures, extended abstention scenarios, API and SQLite persistence, frontend
+  interactions, provenance tampering, and mobile layout.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `f32bbfa`; the mobile CSS fix and this log entry follow it.
+
+### Results
+
+| Area | Observed result |
+| --- | --- |
+| Default suite | 66 discovered; 65 passed, opt-in Docker test skipped. |
+| Full suite with Docker | 66/66 passed in 23.711 s. |
+| Extended Docker calibration | Run `runs/9f618a089d5747fabc4bc9349e7f670d`: 9/9 calibration checks PASS; six captures with valid provenance digests, two clock probes each, no collection issues, resolvable citations, sorted timelines. |
+| Extended verdicts | control healthy, memory oom (one cited OOM event), deadline deadline, retry healthy, silent137 insufficient_evidence, sigterm insufficient_evidence. |
+| CLI | All six real captures matched; stdin worked; real deadline counterfactual `/signals/0` → insufficient_evidence; removing both OOMKilled and its OOM event → insufficient_evidence; multi-pointer removals worked; invalid pointer and invalid JSON returned status 2; tampered capture digest was rejected. |
+| Live API | Health, schemas, static frontend, analyze, counterfactual, 422/404 error paths, CORS, save/list/get/raw-bundle all passed against real captures. |
+| SQLite persistence | Two saved runs remained available with matching reports and raw bundles after stopping and restarting the API process. |
+| Browser | Synthetic demo deadline → counterfactual insufficient → reset; real deadline upload → remove `/signals/0` → insufficient → reset; saved OOM run reloaded with exact raw bundle; removing `/runtime/OOMKilled` left OOM unchanged because the OOM event still corroborated it. No page or console errors. |
+| Docker cleanup | `docker ps -a` showed no disposable CrashLens containers after runs. |
+
+### Bug found and fixed during browser testing
+
+At a 390 px viewport, a saved OOM run produced an 87 px horizontal overflow.
+The long `container_id` in `.run-meta code` did not wrap, expanding
+`.verdict-cluster`. CSS now allows wrapping/word-breaking and constrains the
+cluster to the viewport; mobile tabs use full width with internal scrolling.
+The repeated browser check reported **0 px** horizontal overflow and preserved
+all verdict/counterfactual behavior.
+
+### Remaining limits
+
+Unchanged from the previous entry: local/trusted API without authentication or
+rate limiting, single-removal UI, possible VM clock jumps between probes,
+observed rather than universal OOM-event grace, and no stop correlation token
+or signed attestation.

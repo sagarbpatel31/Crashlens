@@ -131,7 +131,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
 .report-view { display: flex; flex-direction: column; gap: 16px; }
 .verdict-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
-.verdict-cluster { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.verdict-cluster { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .verdict-badge {
   display: inline-flex; align-items: center; gap: 9px;
   font-size: 13px; font-weight: 850; letter-spacing: .09em; text-transform: uppercase;
@@ -144,8 +144,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .verdict-badge.conflicting_evidence { color: var(--amber); background: rgba(251, 191, 36, .10); }
 .verdict-badge.insufficient_evidence { color: #a8b6d4; background: rgba(148, 166, 199, .10); }
 .verdict-badge.healthy { color: var(--green); background: rgba(74, 222, 128, .10); }
-.run-meta { color: var(--muted); font-size: 12px; line-height: 1.55; }
-.run-meta code { color: var(--text); }
+.run-meta { color: var(--muted); font-size: 12px; line-height: 1.55; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.run-meta code { color: var(--text); word-break: break-all; }
 .actions { display: flex; gap: 9px; }
 
 .summary-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
@@ -230,4 +230,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .timeline-item { grid-template-columns: 1fr; gap: 6px; }
   .citation-item { grid-template-columns: 1fr; gap: 8px; }
   .brand p { display: none; }
+  .tabs { width: 100%; }
+  .verdict-cluster { align-items: flex-start; flex-direction: column; gap: 10px; }
 }
