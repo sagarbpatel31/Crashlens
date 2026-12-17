@@ -6,6 +6,7 @@ const state = {
   removed: [],
   counterfactual: null,
   savedDigest: null,
+  apiKey: sessionStorage.getItem("crashlens-api-key") || "",
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -36,8 +37,14 @@ function showError(message) {
   banner.classList.remove("hidden");
 }
 
+function withAuthHeaders(options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (state.apiKey) headers["X-API-Key"] = state.apiKey;
+  return { ...options, headers };
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, withAuthHeaders(options));
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -53,10 +60,18 @@ async function api(path, options = {}) {
   return body;
 }
 
+async function apiText(path) {
+  const response = await fetch(path, withAuthHeaders({ cache: "no-store" }));
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  return response.text();
+}
+
+const ARRAY_EVIDENCE = new Set(["worker", "supervisor", "signals", "oom_events", "clock_probes", "collection_issues"]);
+
 function removablePointer(pointer) {
   if (!pointer || typeof pointer !== "string") return null;
   const parts = pointer.split("/").slice(1);
-  const arrays = new Set(["worker", "supervisor", "signals", "oom_events", "clock_probes", "collection_issues"]);
+  const arrays = ARRAY_EVIDENCE;
   if (parts.length === 3 && arrays.has(parts[0]) && /^(0|[1-9][0-9]*)$/.test(parts[1])) {
     return `/${parts[0]}/${parts[1]}`;
   }
@@ -67,6 +82,24 @@ function removablePointer(pointer) {
   if (parts.length === 2 && parts[0] === "provenance" &&
       ["capture_sha256", "image_id", "environment"].includes(parts[1])) return pointer;
   return null;
+}
+
+function toOriginalPointer(pointer, removed) {
+  const parts = pointer.split("/").slice(1);
+  if (parts.length === 2 && ARRAY_EVIDENCE.has(parts[0]) && /^[0-9]+$/.test(parts[1])) {
+    const removedIndices = removed
+      .filter((item) => item.startsWith(`/${parts[0]}/`))
+      .map((item) => item.split("/")[2])
+      .filter((index) => /^[0-9]+$/.test(index))
+      .map(Number)
+      .sort((a, b) => a - b);
+    let original = Number(parts[1]);
+    for (const index of removedIndices) {
+      if (index <= original) original += 1;
+    }
+    return `/${parts[0]}/${original}`;
+  }
+  return pointer;
 }
 
 function formatStamp(value) {
@@ -101,6 +134,10 @@ function renderRemoved() {
   state.removed.forEach((pointer) => {
     const chip = el("div", "removed-chip");
     chip.append(el("span", "", pointer));
+    const restore = el("button", "chip-btn", "Restore");
+    restore.title = `Restore ${pointer}`;
+    restore.addEventListener("click", () => restoreEvidence(pointer));
+    chip.append(restore);
     list.append(chip);
   });
 }
@@ -124,7 +161,6 @@ function renderTimeline(report) {
     if (pointer) {
       const button = el("button", "ghost", "Remove");
       button.title = `Re-analyze without ${pointer}`;
-      button.disabled = state.removed.length > 0;
       button.addEventListener("click", () => removeEvidence(pointer));
       item.append(button);
     } else {
@@ -149,7 +185,6 @@ function renderCitations(report, target, className, emptyText) {
     if (pointer) {
       const button = el("button", "ghost", "Remove");
       button.title = `Re-analyze without ${pointer}`;
-      button.disabled = state.removed.length > 0;
       button.addEventListener("click", () => removeEvidence(pointer));
       item.append(button);
     } else {
@@ -235,17 +270,21 @@ async function analyzeRaw(rawText) {
   }
 }
 
-async function removeEvidence(pointer) {
-  if (!state.originalRawText || state.removed.length) return;
+async function applyRemovals(pointers) {
+  const unique = [...new Set(pointers)];
+  if (!unique.length) {
+    resetCounterfactual();
+    return;
+  }
   const params = new URLSearchParams();
-  params.append("without", pointer);
+  unique.forEach((pointer) => params.append("without", pointer));
   try {
     const result = await api(`/api/v1/counterfactual?${params.toString()}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: state.originalRawText,
     });
-    state.removed = [pointer];
+    state.removed = result.removed_pointers;
     state.counterfactual = result;
     state.currentReport = result.counterfactual;
     state.savedDigest = null;
@@ -254,6 +293,20 @@ async function removeEvidence(pointer) {
   } catch (error) {
     showError(error.message);
   }
+}
+
+async function removeEvidence(pointer) {
+  if (!state.originalRawText) return;
+  const original = toOriginalPointer(pointer, state.removed);
+  if (state.removed.includes(original)) {
+    showToast("Evidence already removed");
+    return;
+  }
+  await applyRemovals([...state.removed, original]);
+}
+
+async function restoreEvidence(pointer) {
+  await applyRemovals(state.removed.filter((item) => item !== pointer));
 }
 
 function resetCounterfactual() {
@@ -303,9 +356,8 @@ async function refreshRuns() {
       button.addEventListener("click", async () => {
         try {
           const stored = await api(`/api/v1/runs/${run.bundle_sha256}`);
-          const rawResponse = await fetch(`/api/v1/runs/${run.bundle_sha256}/bundle`, { cache: "no-store" });
-          if (!rawResponse.ok) throw new Error("Could not load the saved bundle.");
-          setBundleAndReport(await rawResponse.text(), stored.report, run.bundle_sha256);
+          const rawText = await apiText(`/api/v1/runs/${run.bundle_sha256}/bundle`);
+          setBundleAndReport(rawText, stored.report, run.bundle_sha256);
           await refreshRuns();
         } catch (error) {
           showError(error.message);
@@ -344,6 +396,19 @@ function bindEvents() {
   $("#reset-counterfactual").addEventListener("click", resetCounterfactual);
   $("#refresh-runs").addEventListener("click", refreshRuns);
 
+  const saveApiKey = async () => {
+    state.apiKey = $("#api-key").value.trim();
+    if (state.apiKey) sessionStorage.setItem("crashlens-api-key", state.apiKey);
+    else sessionStorage.removeItem("crashlens-api-key");
+    showError("");
+    await refreshRuns();
+    showToast(state.apiKey ? "API key updated" : "API key cleared");
+  };
+  $("#save-api-key").addEventListener("click", saveApiKey);
+  $("#api-key").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveApiKey();
+  });
+
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach((other) => {
@@ -361,13 +426,22 @@ async function init() {
   bindEvents();
   const status = $("#api-status");
   try {
-    await api("/healthz");
+    const health = await api("/healthz");
     status.textContent = "API online";
     status.classList.add("online");
+    if (health.auth_required) {
+      $("#auth-panel").classList.remove("hidden");
+      $("#api-key").value = state.apiKey;
+      if (!state.apiKey) {
+        showError("This API requires an X-API-Key. Enter it under API access.");
+        return;
+      }
+    }
   } catch (error) {
     status.textContent = "API offline";
     status.classList.add("offline");
     showError(error.message);
+    return;
   }
   await refreshRuns();
 }

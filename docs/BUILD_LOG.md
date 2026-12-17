@@ -287,3 +287,48 @@ Unchanged from the previous entry: local/trusted API without authentication or
 rate limiting, single-removal UI, possible VM clock jumps between probes,
 observed rather than universal OOM-event grace, and no stop correlation token
 or signed attestation.
+
+## 2026-12-17 (America/Los_Angeles) — multi-evidence UI, API protection, CI, and container
+
+- **Task:** Extend the dashboard to multiple evidence removals, add optional API-key
+  protection and streamed upload enforcement, add CI, and package the application
+  as a non-root container.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `6e30fb0`; these changes are in the working tree.
+
+### Changes
+
+- Dashboard counterfactuals now accept multiple removals. Current-report array
+  indices are mapped back to original capture indices, and each removed evidence
+  chip has its own Restore action in addition to Reset removals.
+- Optional `CRASHLENS_API_KEY` requires `X-API-Key` on `/api/v1/*`. Health remains
+  public and reports only `auth_required`; static frontend assets remain public.
+  The dashboard shows a session-only key control when required.
+- Upload bodies are streamed with an 8 MiB hard cap instead of buffering an
+  arbitrarily large request before rejecting it.
+- Added `.github/workflows/ci.yml`, application `Dockerfile`, `.dockerignore`, and
+  `docker-compose.yml`. The app image runs as uid 10001 (`crashlens`), stores
+  SQLite in `/data`, and includes a `/healthz` healthcheck.
+- Clarified clock-probe disagreement reasons to explicitly include clock skew or
+  misattribution; this fixed a live integration-test wording mismatch while
+  preserving the abstention.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 67 discovered; 66 passed, opt-in Docker test skipped. |
+| Full suite with Docker | 67/67 passed in 25.087 s. |
+| Multi-evidence browser flow | OOM: remove OOMKilled → still OOM; add OOM-event removal → insufficient; restore OOMKilled → OOM; restore OOM event → OOM. Deadline: remove supervisor/0 → insufficient; remove reindexed supervisor/0 (mapped to original supervisor/1) → removed chips contain both original pointers. |
+| API-key browser flow | Auth panel appeared; missing/wrong key produced 401 and visible error; correct key stored in sessionStorage, loaded demo → deadline, and saved to history. |
+| Application container | Built `crashlens-app:e2e`; ran as user `crashlens`; Docker healthcheck `healthy`; API key rejected unauthenticated analysis and accepted authenticated real deadline analysis, save, list, get, and raw-bundle retrieval. Container removed afterward. |
+| Container dependency resolution | Built with pydantic 2.14.4, FastAPI 0.168.1, uvicorn 0.58.0; tests passed in both local and container environments. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+- One shared API key protects the API; there is no per-user identity, scoped key,
+  rotation, or persistent rate limiting.
+- Clock probes still cannot repair a VM clock jump that occurs between probes.
+- OOM-event grace remains an observed daemon emission delay, not a universal rule.
+- V1 still lacks a per-request stop correlation token and signed remote attestation.

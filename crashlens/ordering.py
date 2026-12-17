@@ -46,7 +46,7 @@ def assess_deadline_order(start, end, expiry, ack, kills, probes):
             "Terminal records fall outside the expected order; clock skew or misattribution is possible.",
             False, clock_conflict, clock_low, clock_high)
     if clock_conflict and (expiry or ack):
-        return OrderAssessment(False, "Clock probes disagree; host/daemon offset cannot establish terminal ordering.",
+        return OrderAssessment(False, "Clock probes disagree; clock skew or misattribution prevents establishing terminal ordering.",
                                False, True, None, None)
     if clock_conflict:
         return OrderAssessment(False, None, False, True, None, None)

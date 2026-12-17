@@ -1,0 +1,14 @@
+services:
+  crashlens:
+    build: .
+    ports:
+      - "8765:8765"
+    environment:
+      CRASHLENS_API_KEY: ${CRASHLENS_API_KEY:-}
+      CRASHLENS_CORS_ORIGINS: ${CRASHLENS_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    volumes:
+      - crashlens-data:/data
+    restart: unless-stopped
+
+volumes:
+  crashlens-data:

@@ -1,8 +1,10 @@
 """HTTP API for CrashLens analysis, counterfactuals, and run history."""
 import os
+import secrets
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -25,17 +27,29 @@ def create_app(db_path=None) -> FastAPI:
         "CRASHLENS_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     ).split(",") if origin.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
-                       allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+                       allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-API-Key"])
     store = RunStore(db_path)
+    api_key = os.getenv("CRASHLENS_API_KEY", "")
     app.state.store = store
+    app.state.auth_required = bool(api_key)
+
+    def require_api_key(x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None):
+        if api_key and not secrets.compare_digest(x_api_key or "", api_key):
+            raise HTTPException(status_code=401, detail="invalid or missing API key")
+
+    auth = [Depends(require_api_key)]
 
     async def read_bundle(request: Request) -> IncidentBundle:
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > MAX_BUNDLE_BYTES:
             raise HTTPException(status_code=413, detail="bundle exceeds the 8 MiB limit")
-        raw = await request.body()
-        if len(raw) > MAX_BUNDLE_BYTES:
-            raise HTTPException(status_code=413, detail="bundle exceeds the 8 MiB limit")
+        chunks, total = [], 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_BUNDLE_BYTES:
+                raise HTTPException(status_code=413, detail="bundle exceeds the 8 MiB limit")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         try:
             return parse_bundle_bytes(raw)
         except ValidationError as exc:
@@ -45,25 +59,25 @@ def create_app(db_path=None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz():
-        return {"status": "ok", "report_version": 1}
+        return {"status": "ok", "report_version": 1, "auth_required": bool(api_key)}
 
-    @app.get("/api/v1/schema/bundle")
+    @app.get("/api/v1/schema/bundle", dependencies=auth)
     def bundle_schema():
         return IncidentBundle.model_json_schema()
 
-    @app.get("/api/v1/schema/investigation")
+    @app.get("/api/v1/schema/investigation", dependencies=auth)
     def investigation_schema():
         return Investigation.model_json_schema()
 
-    @app.get("/api/v1/schema/counterfactual")
+    @app.get("/api/v1/schema/counterfactual", dependencies=auth)
     def counterfactual_schema():
         return CounterfactualReport.model_json_schema()
 
-    @app.post("/api/v1/analyze", response_model=Investigation)
+    @app.post("/api/v1/analyze", response_model=Investigation, dependencies=auth)
     async def analyze_bundle(request: Request):
         return analyze(await read_bundle(request))
 
-    @app.post("/api/v1/counterfactual", response_model=CounterfactualReport)
+    @app.post("/api/v1/counterfactual", response_model=CounterfactualReport, dependencies=auth)
     async def counterfactual(request: Request):
         pointers = request.query_params.getlist("without")
         if not pointers:
@@ -74,24 +88,24 @@ def create_app(db_path=None) -> FastAPI:
         except EvidenceRemovalError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
-    @app.post("/api/v1/runs", response_model=StoredRun, status_code=201)
+    @app.post("/api/v1/runs", response_model=StoredRun, status_code=201, dependencies=auth)
     async def save_run(request: Request):
         bundle = await read_bundle(request)
         report = analyze(bundle)
         return store.save(bundle, report)
 
-    @app.get("/api/v1/runs", response_model=list[RunSummary])
+    @app.get("/api/v1/runs", response_model=list[RunSummary], dependencies=auth)
     def list_runs():
         return store.list()
 
-    @app.get("/api/v1/runs/{bundle_sha256}/bundle")
+    @app.get("/api/v1/runs/{bundle_sha256}/bundle", dependencies=auth)
     def get_run_bundle(bundle_sha256: str):
         stored = store.get(bundle_sha256)
         if stored is None:
             raise HTTPException(status_code=404, detail="run not found")
         return Response(content=stored.bundle.model_dump_json(), media_type="application/json")
 
-    @app.get("/api/v1/runs/{bundle_sha256}", response_model=StoredRun)
+    @app.get("/api/v1/runs/{bundle_sha256}", response_model=StoredRun, dependencies=auth)
     def get_run(bundle_sha256: str):
         stored = store.get(bundle_sha256)
         if stored is None:

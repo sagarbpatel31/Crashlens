@@ -86,6 +86,11 @@ button { cursor: pointer; }
 .file-title { font-weight: 650; font-size: 14px; }
 .file-drop small { color: var(--muted); margin-top: 6px; font-size: 11px; }
 .hint { margin: 12px 0 0; color: var(--faint); font-size: 11px; line-height: 1.5; }
+.key-input {
+  width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+  background: rgba(8, 13, 25, .6); color: var(--text); outline: none;
+}
+.key-input:focus { border-color: var(--accent); }
 
 button.primary, button.secondary, button.ghost, button.icon-btn {
   border-radius: 9px; border: 1px solid var(--border); padding: 9px 13px;
@@ -171,6 +176,11 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   background: rgba(251, 191, 36, .06); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px; color: #fde68a;
 }
+.chip-btn {
+  border: 1px solid rgba(251, 191, 36, .35); border-radius: 7px; padding: 4px 7px;
+  background: rgba(8, 13, 25, .35); color: #fde68a; font-size: 10px; font-weight: 650;
+}
+.chip-btn:hover { border-color: var(--amber); }
 
 .tabs { display: flex; gap: 6px; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: rgba(8, 13, 25, .55); width: fit-content; max-width: 100%; overflow: auto; }
 .tab { border: 0; background: transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; font-weight: 650; font-size: 12px; white-space: nowrap; }

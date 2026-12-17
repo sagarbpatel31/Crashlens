@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env*
+.venv
+__pycache__
+*.pyc
+.DS_Store
+runs
+node_modules
+worker
+docs
+test_*.py
+lab.py
+verify.py
+requirements-dev.txt

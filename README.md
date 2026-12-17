@@ -110,15 +110,36 @@ Open <http://127.0.0.1:8765/> for the dashboard. The same server exposes:
 
 Run history is stored in SQLite (`CRASHLENS_DB`, default
 `runs/crashlens.sqlite3`). CORS origins default to localhost port 3000 and can be
-overridden with `CRASHLENS_CORS_ORIGINS`. The frontend preserves the original JSON
-text end-to-end so JavaScript never rounds nanosecond integers before submitting
-analysis or counterfactuals.
+overridden with `CRASHLENS_CORS_ORIGINS`. Uploads are streamed and capped at 8 MiB.
+The frontend preserves the original JSON text end-to-end so JavaScript never
+rounds nanosecond integers before submitting analysis or counterfactuals.
+
+Set `CRASHLENS_API_KEY` to require `X-API-Key` on every `/api/v1/*` endpoint.
+`GET /healthz` reports `auth_required` without exposing the key, and static
+frontend assets remain public. When configured, the dashboard shows a session-only
+API-key field and sends the header automatically. Leave the variable unset for
+local, unauthenticated development.
 
 The dashboard provides bundle upload, saved runs, verdict/next-check cards,
-clock-labeled timeline, citations, limitations, raw evidence, and one-at-a-time
-counterfactual removal with reset. `frontend/sample-deadline.json` is explicitly
-labeled as a synthetic demo, not a measured capture. The API currently has no
-authentication and is intended for local or trusted deployment.
+clock-labeled timeline, citations, limitations, raw evidence, and multi-evidence
+counterfactual removal with per-evidence restore and reset. Array indices are
+mapped back to the original capture when evidence has already been removed.
+`frontend/sample-deadline.json` is explicitly labeled as a synthetic demo, not a
+measured capture.
+
+### Container and CI
+
+```sh
+docker build -t crashlens .
+docker run --rm -p 8765:8765 -e CRASHLENS_API_KEY=change-me crashlens
+# or
+CRASHLENS_API_KEY=change-me docker compose up --build
+```
+
+The application image runs as non-root user `crashlens`, stores SQLite under
+`/data`, and includes a `/healthz` healthcheck. `.github/workflows/ci.yml` runs
+Ruff, JavaScript syntax validation, the default test suite, and the opt-in live
+Docker calibration test.
 
 ## Run the Docker lab
 

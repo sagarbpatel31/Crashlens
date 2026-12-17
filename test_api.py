@@ -40,7 +40,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(analyzed.json()["verdict"], "deadline")
 
     def test_health_and_schemas(self):
-        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1})
+        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False})
         bundle = self.client.get("/api/v1/schema/bundle").json()
         self.assertIn("IncidentBundle", bundle["title"])
         self.assertIn("clock_probes", bundle["properties"])
@@ -116,6 +116,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(raw.status_code, 200)
         self.assertEqual(raw.json()["signals"][0]["time_ns"], payload["signals"][0]["time_ns"])
         self.assertEqual(self.client.get("/api/v1/runs/" + "0" * 64).status_code, 404)
+
+    def test_optional_api_key_protects_api_but_not_static_frontend(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"CRASHLENS_API_KEY": "test-secret"}):
+            app = create_app(Path(self.temp.name) / "secured.sqlite3")
+            with TestClient(app) as client:
+                self.assertEqual(client.get("/healthz").json()["auth_required"], True)
+                self.assertEqual(client.get("/").status_code, 200)
+                payload = json.dumps(synthetic_deadline())
+                self.assertEqual(client.post("/api/v1/analyze", content=payload).status_code, 401)
+                self.assertEqual(client.post("/api/v1/analyze", content=payload,
+                                             headers={"X-API-Key": "wrong"}).status_code, 401)
+                self.assertEqual(client.post("/api/v1/analyze", content=payload,
+                                             headers={"X-API-Key": "test-secret"}).status_code, 200)
+                self.assertEqual(client.get("/api/v1/runs").status_code, 401)
+                self.assertEqual(client.get("/api/v1/runs", headers={"X-API-Key": "test-secret"}).status_code, 200)
 
     def test_cors_allows_local_frontend_origin(self):
         response = self.client.get("/healthz", headers={"Origin": "http://localhost:3000"})
