@@ -44,6 +44,12 @@
           <button id="refresh-runs" class="icon-btn" title="Refresh saved runs" aria-label="Refresh saved runs">↻</button>
         </div>
         <div id="run-list" class="run-list"><p class="empty">No saved runs yet.</p></div>
+        <div class="compare-controls">
+          <h3>Compare saved runs</h3>
+          <select id="compare-left" aria-label="Left run"></select>
+          <select id="compare-right" aria-label="Right run"></select>
+          <button id="compare-runs" class="secondary wide" disabled>Compare runs</button>
+        </div>
       </section>
     </aside>
 
@@ -60,6 +66,21 @@
           <span>Clock-aware timelines</span>
           <span>Counterfactual re-analysis</span>
         </div>
+      </div>
+
+      <div id="compare-view" class="compare-view hidden">
+        <div class="verdict-row">
+          <div>
+            <h2 class="compare-title">Run comparison</h2>
+            <p id="compare-summary" class="lead"></p>
+          </div>
+          <button id="close-compare" class="secondary">Close comparison</button>
+        </div>
+        <div id="compare-cards" class="compare-grid"></div>
+        <section class="panel">
+          <div class="panel-head"><h2>Evidence differences</h2><span class="pill">Deterministic deltas</span></div>
+          <div id="compare-differences" class="diff-list"></div>
+        </section>
       </div>
 
       <div id="report-view" class="report-view hidden">

@@ -15,3 +15,10 @@ def bundle_sha256(bundle: IncidentBundle) -> str:
     if isinstance(provenance, dict):
         provenance.pop("capture_sha256", None)
     return hashlib.sha256(canonical_json(data).encode("utf-8")).hexdigest()
+
+
+def verify_bundle_digest(bundle: IncidentBundle) -> IncidentBundle:
+    if bundle.provenance and bundle.provenance.capture_sha256:
+        if bundle_sha256(bundle) != bundle.provenance.capture_sha256:
+            raise ValueError("capture digest does not match the bundle contents")
+    return bundle

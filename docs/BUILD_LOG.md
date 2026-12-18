@@ -434,3 +434,45 @@ by setting `FIREWORKS_BASE_URL` and the gateway token in that variable.
 Unchanged: no live Fireworks key validation, shared API key without per-user
 scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
 grace, and no stop correlation token or signed attestation.
+
+## 2026-12-18 (America/Los_Angeles) — deterministic run comparison
+
+- **Task:** Add a flagship comparison workflow showing why two executions with the
+  same exit code and warning can produce different verdicts.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `f38b107`; these changes are in the working tree.
+
+### Changes
+
+- `crashlens.compare.compare_bundles` deterministically compares two executions:
+  verdict, exit code, OOM attribution, duration, signal count, supervisor event
+  kinds, OOM event count, completion records, warning messages, collection issues,
+  image ID, capture hash, citations, and limitations.
+- CLI supports `python -m crashlens left.json --compare-with right.json`.
+- Authenticated API supports `POST /api/v1/compare` with `{"left": bundle,
+  "right": bundle}` and `GET /api/v1/compare?left={sha}&right={sha}` for saved runs.
+  Nested compare payloads are capped at 16 MiB, reject duplicate JSON keys, and
+  verify capture digests.
+- Dashboard adds saved-run selectors, **Compare runs**, side-by-side cards,
+  deterministic evidence deltas, and **Open incident** navigation.
+- Fixed enum delta rendering from `Verdict.OOM` to `oom` and tightened mobile
+  comparison metrics layout.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 81 discovered; 80 passed, opt-in Docker test skipped. |
+| Full suite with Docker | 81/81 passed in 47.137 s. |
+| Comparison unit tests | OOM vs deadline shared exit 137 and warning; summary identified different verdicts; deltas included verdict, OOMKilled, signals, supervisor events, and OOM events; identical healthy runs produced no differences. |
+| CLI comparison | OOM vs deadline produced a valid `CompareReport`; combining `--without` and `--compare-with` rejected with status 2. |
+| API comparison | Nested bundle comparison, saved-run comparison, 422 validation, and 404 missing-run cases passed. |
+| Browser comparison | Real OOM and deadline captures produced 7 deterministic deltas, the expected summary, and working Open incident navigation; mobile overflow 0 px; no page errors. |
+| Container comparison | Rebuilt image; container ran as `crashlens`, health `healthy`; real OOM vs deadline comparison returned 200 with the expected summary; container removed. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+Unchanged: no live Fireworks key validation, shared API key without per-user
+scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
+grace, and no stop correlation token or signed attestation.

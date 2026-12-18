@@ -13,7 +13,7 @@ from crashlens.briefing import BriefingError
 from crashlens.provenance import bundle_sha256 as _bundle_sha256
 from crashlens.schemas import AiUsage, OperatorBriefing, Verdict
 from crashlens.provenance import bundle_sha256
-from test_incident import synthetic_deadline, synthetic_healthy
+from test_incident import synthetic, synthetic_deadline, synthetic_healthy
 
 warnings.filterwarnings("ignore", message="Using `httpx` with `starlette.testclient` is deprecated")
 
@@ -100,6 +100,24 @@ class ApiTests(unittest.TestCase):
                                           content=json.dumps(synthetic_deadline())).status_code, 422)
         self.assertEqual(self.client.post("/api/v1/counterfactual?without=/run_id",
                                           content=json.dumps(synthetic_deadline())).status_code, 422)
+
+    def test_compare_endpoint_and_saved_run_comparison(self):
+        left, right = synthetic(oom=True), synthetic_deadline()
+        response = self.client.post("/api/v1/compare", content=json.dumps({"left": left, "right": right}))
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["left"]["verdict"], "oom")
+        self.assertEqual(report["right"]["verdict"], "deadline")
+        self.assertTrue(report["same_warning"])
+        self.assertIn("Both executions exited 137 with the same worker warning", report["summary"])
+        self.assertEqual(self.client.post("/api/v1/compare", content=json.dumps({"left": left})).status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/compare").status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/compare?left=" + "0" * 64 + "&right=" + "1" * 64).status_code, 404)
+        saved_left = self.client.post("/api/v1/runs", content=json.dumps(left)).json()["summary"]["bundle_sha256"]
+        saved_right = self.client.post("/api/v1/runs", content=json.dumps(right)).json()["summary"]["bundle_sha256"]
+        saved = self.client.get(f"/api/v1/compare?left={saved_left}&right={saved_right}")
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["right"]["verdict"], "deadline")
 
     def test_markdown_export_and_counterfactual(self):
         payload = json.dumps(synthetic_deadline())

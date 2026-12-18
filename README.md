@@ -29,6 +29,7 @@ Remove named evidence in memory and re-run the same deterministic rules:
 ```sh
 python -m crashlens path/to/deadline.json --without /signals/0
 python -m crashlens path/to/deadline.json --without /supervisor/0 --without /supervisor/1
+python -m crashlens path/to/oom.json --compare-with path/to/deadline.json
 ```
 
 The output is a `CounterfactualReport` containing the original and derived
@@ -105,6 +106,8 @@ Open <http://127.0.0.1:8765/> for the dashboard. The same server exposes:
   Fireworks operator briefing; repeat `without` for counterfactual briefings;
 - `POST /api/v1/export` — deterministic Markdown incident report, with optional
   repeated `without` pointers for counterfactual export;
+- `POST /api/v1/compare` — compare two bundles supplied as `{"left": …, "right": …}`;
+- `GET /api/v1/compare?left={sha256}&right={sha256}` — compare two saved runs;
 - `POST /api/v1/runs` — analyze and save by canonical bundle hash;
 - `GET /api/v1/runs` — saved run summaries;
 - `GET /api/v1/runs/{sha256}` — stored bundle and report;
@@ -124,12 +127,18 @@ frontend assets remain public. When configured, the dashboard shows a session-on
 API-key field and sends the header automatically. Leave the variable unset for
 local, unauthenticated development.
 
-The dashboard provides bundle upload, saved runs, verdict/next-check cards,
-clock-labeled timeline, citations, limitations, raw evidence, Markdown report
-download, and multi-evidence counterfactual removal with per-evidence restore and
-reset. Array indices are mapped back to the original capture when evidence has
+The dashboard provides bundle upload, saved runs, side-by-side saved-run
+comparison, verdict/next-check cards, clock-labeled timeline, citations,
+limitations, raw evidence, Markdown report download, and multi-evidence
+counterfactual removal with per-evidence restore and reset. Array indices are mapped back to the original capture when evidence has
 already been removed. Markdown exports include the deterministic decision,
 citations, timeline, limitations, and capture provenance when present.
+
+**Compare saved runs** summarizes why two executions differ. For example, an OOM
+and deadline capture can both exit 137 with the same worker warning while the
+comparison highlights `oom_killed`, signal count, supervisor events, OOM events,
+duration, and other evidence deltas. The comparison view links back into either
+incident.
 `frontend/sample-deadline.json` is explicitly labeled as a synthetic demo, not a
 measured capture.
 

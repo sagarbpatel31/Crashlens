@@ -6,8 +6,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import EvidenceRemovalError, IncidentBundle, analyze, evaluate_counterfactual
-from .provenance import bundle_sha256
+from . import (EvidenceRemovalError, IncidentBundle, analyze, compare_bundles,
+               evaluate_counterfactual)
+from .provenance import verify_bundle_digest
 
 MAX_BUNDLE_BYTES = 8 * 1024 * 1024
 
@@ -31,10 +32,7 @@ def parse_bundle_bytes(raw: bytes) -> IncidentBundle:
     bundle = IncidentBundle.model_validate(json.loads(raw.decode("utf-8"),
                                        object_pairs_hook=_unique_object,
                                        parse_constant=_nonfinite))
-    if bundle.provenance and bundle.provenance.capture_sha256:
-        if bundle_sha256(bundle) != bundle.provenance.capture_sha256:
-            raise ValueError("capture digest does not match the bundle contents")
-    return bundle
+    return verify_bundle_digest(bundle)
 
 
 def load_bundle(stream) -> IncidentBundle:
@@ -46,14 +44,23 @@ def main(argv=None):
     parser.add_argument("bundle", help="path to a v1 JSON bundle, or - for stdin")
     parser.add_argument("--without", action="append", default=[], metavar="POINTER",
                         help="remove an evidence item in memory and report the counterfactual (repeatable)")
+    parser.add_argument("--compare-with", metavar="BUNDLE",
+                        help="compare this execution with a second bundle")
     args = parser.parse_args(argv)
+    if args.compare_with and args.without:
+        parser.error("--compare-with cannot be combined with --without")
     try:
         if args.bundle == "-":
             bundle = load_bundle(sys.stdin.buffer)
         else:
             with Path(args.bundle).open("rb") as stream:
                 bundle = load_bundle(stream)
-        report = evaluate_counterfactual(bundle, args.without) if args.without else analyze(bundle)
+        if args.compare_with:
+            with Path(args.compare_with).open("rb") as stream:
+                other = load_bundle(stream)
+            report = compare_bundles(bundle, other)
+        else:
+            report = evaluate_counterfactual(bundle, args.without) if args.without else analyze(bundle)
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
         for error in errors[:10]:

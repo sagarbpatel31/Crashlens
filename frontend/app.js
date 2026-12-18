@@ -9,6 +9,7 @@ const state = {
   apiKey: sessionStorage.getItem("crashlens-api-key") || "",
   briefing: null,
   aiAvailable: false,
+  compare: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -200,6 +201,7 @@ function renderReport() {
   const report = state.currentReport;
   if (!report || !state.originalRawText) return;
   $("#empty-state").classList.add("hidden");
+  $("#compare-view").classList.add("hidden");
   $("#report-view").classList.remove("hidden");
 
   const badge = $("#verdict-badge");
@@ -446,11 +448,128 @@ async function saveRun() {
   }
 }
 
+async function openSavedRun(digest) {
+  try {
+    const stored = await api(`/api/v1/runs/${digest}`);
+    const rawText = await apiText(`/api/v1/runs/${digest}/bundle`);
+    setBundleAndReport(rawText, stored.report, digest);
+    await refreshRuns();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+function populateCompareSelects(runs) {
+  const leftSelect = $("#compare-left");
+  const rightSelect = $("#compare-right");
+  const previousLeft = leftSelect.value;
+  const previousRight = rightSelect.value;
+  leftSelect.replaceChildren();
+  rightSelect.replaceChildren();
+  runs.forEach((run) => {
+    const label = `${run.run_id.slice(0, 12)} · ${verdictLabel(run.verdict)} · ${run.bundle_sha256.slice(0, 8)}`;
+    const option = el("option", "", label);
+    option.value = run.bundle_sha256;
+    leftSelect.append(option);
+    const option2 = el("option", "", label);
+    option2.value = run.bundle_sha256;
+    rightSelect.append(option2);
+  });
+  if (runs.some((run) => run.bundle_sha256 === previousLeft)) leftSelect.value = previousLeft;
+  if (runs.some((run) => run.bundle_sha256 === previousRight)) rightSelect.value = previousRight;
+  else if (runs.length > 1) rightSelect.selectedIndex = 1;
+  $("#compare-runs").disabled = runs.length < 2;
+}
+
+function renderCompare(result) {
+  $("#empty-state").classList.add("hidden");
+  $("#report-view").classList.add("hidden");
+  $("#compare-view").classList.remove("hidden");
+  $("#compare-summary").textContent = result.summary;
+  const cards = $("#compare-cards");
+  cards.replaceChildren();
+  [["Left", result.left], ["Right", result.right]].forEach(([label, side]) => {
+    const card = el("article", "panel compare-card");
+    const head = el("div", "compare-card-head");
+    head.append(el("span", "pill", label));
+    head.append(el("div", `verdict-badge ${side.verdict}`, verdictLabel(side.verdict)));
+    card.append(head);
+    const meta = el("div", "run-meta");
+    meta.append(el("code", "", side.run_id));
+    meta.append(el("span", "", ` · ${side.bundle_sha256.slice(0, 12)}`));
+    card.append(meta);
+    card.append(el("p", "lead", side.reason));
+    const metrics = [
+      ["Exit code", side.exit_code === null ? "—" : side.exit_code],
+      ["OOMKilled", side.oom_killed === null ? "—" : String(side.oom_killed)],
+      ["Duration", side.duration_ms === null ? "—" : `${side.duration_ms} ms`],
+      ["Signals", side.signal_count],
+      ["Supervisor", side.supervisor_kinds.length ? side.supervisor_kinds.join(", ") : "none"],
+      ["OOM events", side.oom_event_count],
+      ["Completion records", side.completion_records === null ? "none" : side.completion_records],
+      ["Warnings", side.warning_messages.length ? side.warning_messages.join(" | ") : "none"],
+      ["Limitations", side.limitations.length],
+      ["Collection issues", side.collection_issue_count],
+      ["Image ID", side.image_id || "—"],
+    ];
+    const dl = el("dl", "compare-metrics");
+    metrics.forEach(([key, value]) => {
+      dl.append(el("dt", "", key));
+      dl.append(el("dd", "", String(value)));
+    });
+    card.append(dl);
+    const open = el("button", "secondary", "Open incident");
+    open.addEventListener("click", () => openSavedRun(side.bundle_sha256));
+    card.append(open);
+    cards.append(card);
+  });
+  const differences = $("#compare-differences");
+  differences.replaceChildren();
+  if (!result.differences.length) {
+    differences.append(el("p", "empty", "No evidence differences were detected."));
+  } else {
+    result.differences.forEach((difference) => {
+      const row = el("div", "diff-row");
+      row.append(el("div", "diff-field", difference.field));
+      row.append(el("div", "diff-side", `Left: ${difference.left}`));
+      row.append(el("div", "diff-side", `Right: ${difference.right}`));
+      differences.append(row);
+    });
+  }
+}
+
+async function compareRuns() {
+  const left = $("#compare-left").value;
+  const right = $("#compare-right").value;
+  if (!left || !right) {
+    showError("Select two saved runs to compare.");
+    return;
+  }
+  try {
+    const result = await api(`/api/v1/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`);
+    state.compare = result;
+    renderCompare(result);
+    showToast("Comparison ready");
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+function closeCompare() {
+  $("#compare-view").classList.add("hidden");
+  if (state.currentReport && state.originalRawText) {
+    $("#report-view").classList.remove("hidden");
+  } else {
+    $("#empty-state").classList.remove("hidden");
+  }
+}
+
 async function refreshRuns() {
   const list = $("#run-list");
   try {
     const runs = await api("/api/v1/runs");
     list.replaceChildren();
+    populateCompareSelects(runs);
     if (!runs.length) {
       list.append(el("p", "empty", "No saved runs yet."));
       return;
@@ -465,16 +584,7 @@ async function refreshRuns() {
       verdict.style.padding = "4px 8px";
       verdict.style.fontSize = "9px";
       button.append(text, verdict);
-      button.addEventListener("click", async () => {
-        try {
-          const stored = await api(`/api/v1/runs/${run.bundle_sha256}`);
-          const rawText = await apiText(`/api/v1/runs/${run.bundle_sha256}/bundle`);
-          setBundleAndReport(rawText, stored.report, run.bundle_sha256);
-          await refreshRuns();
-        } catch (error) {
-          showError(error.message);
-        }
-      });
+      button.addEventListener("click", () => openSavedRun(run.bundle_sha256));
       list.append(button);
     });
   } catch (error) {
@@ -507,6 +617,8 @@ function bindEvents() {
   $("#save-run").addEventListener("click", saveRun);
   $("#generate-briefing").addEventListener("click", generateBriefing);
   $("#download-report").addEventListener("click", downloadReport);
+  $("#compare-runs").addEventListener("click", compareRuns);
+  $("#close-compare").addEventListener("click", closeCompare);
   $("#reset-counterfactual").addEventListener("click", resetCounterfactual);
   $("#refresh-runs").addEventListener("click", refreshRuns);
 

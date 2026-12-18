@@ -1,4 +1,5 @@
 """HTTP API for CrashLens analysis, counterfactuals, and run history."""
+import json
 import os
 import secrets
 from pathlib import Path
@@ -9,11 +10,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from . import EvidenceRemovalError, IncidentBundle, Investigation, analyze, evaluate_counterfactual, remove_evidence
+from . import (EvidenceRemovalError, IncidentBundle, Investigation, analyze, compare_bundles,
+               evaluate_counterfactual, remove_evidence)
 from .briefing import BriefingError, BriefingUnavailable, generate_briefing
 from .export import render_markdown
-from .__main__ import MAX_BUNDLE_BYTES, parse_bundle_bytes
-from .schemas import CounterfactualReport, OperatorBriefing, RunSummary, StoredRun
+from .__main__ import MAX_BUNDLE_BYTES, _nonfinite, _unique_object, parse_bundle_bytes
+from .schemas import CompareReport, CompareRequest, CounterfactualReport, OperatorBriefing, RunSummary, StoredRun
+from .provenance import verify_bundle_digest
 from .store import RunStore
 
 
@@ -41,17 +44,20 @@ def create_app(db_path=None) -> FastAPI:
 
     auth = [Depends(require_api_key)]
 
-    async def read_bundle(request: Request) -> IncidentBundle:
+    async def read_raw(request: Request, limit: int) -> bytes:
         declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > MAX_BUNDLE_BYTES:
-            raise HTTPException(status_code=413, detail="bundle exceeds the 8 MiB limit")
+        if declared and declared.isdigit() and int(declared) > limit:
+            raise HTTPException(status_code=413, detail=f"payload exceeds the {limit // (1024 * 1024)} MiB limit")
         chunks, total = [], 0
         async for chunk in request.stream():
             total += len(chunk)
-            if total > MAX_BUNDLE_BYTES:
-                raise HTTPException(status_code=413, detail="bundle exceeds the 8 MiB limit")
+            if total > limit:
+                raise HTTPException(status_code=413, detail=f"payload exceeds the {limit // (1024 * 1024)} MiB limit")
             chunks.append(chunk)
-        raw = b"".join(chunks)
+        return b"".join(chunks)
+
+    async def read_bundle(request: Request) -> IncidentBundle:
+        raw = await read_raw(request, MAX_BUNDLE_BYTES)
         try:
             return parse_bundle_bytes(raw)
         except ValidationError as exc:
@@ -120,6 +126,32 @@ def create_app(db_path=None) -> FastAPI:
         markdown = render_markdown(report, derived)
         return Response(content=markdown, media_type="text/markdown; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="crashlens-{report.run_id}.md"'})
+
+    @app.post("/api/v1/compare", response_model=CompareReport, dependencies=auth)
+    async def compare_post(request: Request):
+        raw = await read_raw(request, MAX_BUNDLE_BYTES * 2)
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                              parse_constant=_nonfinite)
+            pair = CompareRequest.model_validate(data)
+            verify_bundle_digest(pair.left)
+            verify_bundle_digest(pair.right)
+            return compare_bundles(pair.left, pair.right)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=_validation_detail(exc)) from None
+        except (ValueError, RecursionError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.get("/api/v1/compare", response_model=CompareReport, dependencies=auth)
+    def compare_saved(request: Request):
+        left_sha = request.query_params.get("left")
+        right_sha = request.query_params.get("right")
+        if not left_sha or not right_sha:
+            raise HTTPException(status_code=422, detail="left and right bundle hashes are required")
+        left, right = store.get(left_sha), store.get(right_sha)
+        if left is None or right is None:
+            raise HTTPException(status_code=404, detail="one or both saved runs were not found")
+        return compare_bundles(left.bundle, right.bundle)
 
     @app.post("/api/v1/runs", response_model=StoredRun, status_code=201, dependencies=auth)
     async def save_run(request: Request):

@@ -225,3 +225,48 @@ class OperatorBriefing(StrictModel):
     cited_pointers: list[str] = Field(max_length=20)
     latency_ms: Annotated[int, Field(ge=0)]
     usage: AiUsage | None = None
+
+
+class CompareSide(StrictModel):
+    bundle_sha256: HexDigest
+    run_id: Identifier
+    container_id: Identifier
+    verdict: Verdict
+    reason: str
+    next_check: str
+    duration_ms: Annotated[int, Field(ge=0)] | None = None
+    exit_code: Annotated[int, Field(ge=0, le=255)] | None = None
+    oom_killed: bool | None = None
+    signal_count: Annotated[int, Field(ge=0)]
+    supervisor_kinds: list[str]
+    oom_event_count: Annotated[int, Field(ge=0)]
+    completion_records: Annotated[int, Field(ge=0)] | None = None
+    warning_messages: list[str]
+    timeline_count: Annotated[int, Field(ge=0)]
+    collection_issue_count: Annotated[int, Field(ge=0)]
+    image_id: str | None = None
+    capture_sha256: HexDigest | None = None
+    citations: list[Citation]
+    limitations: list[Citation]
+
+
+class CompareDifference(StrictModel):
+    field: str
+    left: str
+    right: str
+
+
+class CompareReport(StrictModel):
+    compare_version: Literal[1] = 1
+    left: CompareSide
+    right: CompareSide
+    same_verdict: bool
+    same_warning: bool
+    same_exit_code: bool
+    differences: list[CompareDifference]
+    summary: str
+
+
+class CompareRequest(StrictModel):
+    left: IncidentBundle
+    right: IncidentBundle
