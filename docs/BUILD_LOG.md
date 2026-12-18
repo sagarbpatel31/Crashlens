@@ -389,3 +389,48 @@ tested against a local Fireworks-compatible server and mocked HTTP transport.
 - Existing limits remain: one shared API key, no persistent rate limiting, VM
   clock jumps between probes, observed OOM-event grace, and no stop correlation
   token or signed attestation.
+
+## 2026-12-17 (America/Los_Angeles) — Markdown incident export and runtime credential clarification
+
+- **Task:** Clarify whether Nexus/Fireworks development access supplies runtime
+  credentials, and add a deterministic Markdown incident report for on-call handoff.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `c6f97a1`; these changes are in the working tree.
+
+### Credential clarification
+
+Using Nexus or Fireworks during development does not automatically inject a
+runtime credential into the standalone CrashLens process. The deterministic core
+needs no Fireworks key. The optional briefing panel calls the configured
+OpenAI-compatible endpoint and requires `FIREWORKS_API_KEY`; a gateway can be used
+by setting `FIREWORKS_BASE_URL` and the gateway token in that variable.
+
+### Changes
+
+- Added `crashlens.export.render_markdown`, producing a deterministic report with
+  verdict, reason, next check, citations, clock-labeled timeline, limitations,
+  capture provenance when present, and an optional clearly labeled Fireworks
+  briefing.
+- Markdown table cells escape pipes and newlines.
+- Added authenticated `POST /api/v1/export` with optional repeated `without`
+  pointers and a downloadable `.md` filename.
+- Dashboard adds **Download report**, exporting the original or current
+  counterfactual state.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 77 discovered; 76 passed, opt-in Docker test skipped. |
+| Full suite with Docker | 77/77 passed in 24.497 s. |
+| Export unit tests | Verified verdict/citations/timeline, provenance, AI briefing label, caveats, pointer grounding, pipe/newline escaping. |
+| API export | Original deadline export returned `text/markdown`; counterfactual `?without=/signals/0` returned `insufficient_evidence`; invalid format and pointer returned 422. |
+| Browser download | Downloaded `crashlens-synthetic-demo-run.md` (1,416 bytes) with deadline content; counterfactual download contained `insufficient_evidence` (1,206 bytes). |
+| Container export | Rebuilt image; container ran as `crashlens`, health `healthy`; original export 2,392 bytes and counterfactual export 1,890 bytes both passed; container removed. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+Unchanged: no live Fireworks key validation, shared API key without per-user
+scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
+grace, and no stop correlation token or signed attestation.

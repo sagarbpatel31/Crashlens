@@ -103,6 +103,8 @@ Open <http://127.0.0.1:8765/> for the dashboard. The same server exposes:
   `CounterfactualReport` out; repeat `without` for multiple pointers;
 - `POST /api/v1/briefing` — deterministic analysis plus an optional grounded
   Fireworks operator briefing; repeat `without` for counterfactual briefings;
+- `POST /api/v1/export` — deterministic Markdown incident report, with optional
+  repeated `without` pointers for counterfactual export;
 - `POST /api/v1/runs` — analyze and save by canonical bundle hash;
 - `GET /api/v1/runs` — saved run summaries;
 - `GET /api/v1/runs/{sha256}` — stored bundle and report;
@@ -123,9 +125,11 @@ API-key field and sends the header automatically. Leave the variable unset for
 local, unauthenticated development.
 
 The dashboard provides bundle upload, saved runs, verdict/next-check cards,
-clock-labeled timeline, citations, limitations, raw evidence, and multi-evidence
-counterfactual removal with per-evidence restore and reset. Array indices are
-mapped back to the original capture when evidence has already been removed.
+clock-labeled timeline, citations, limitations, raw evidence, Markdown report
+download, and multi-evidence counterfactual removal with per-evidence restore and
+reset. Array indices are mapped back to the original capture when evidence has
+already been removed. Markdown exports include the deterministic decision,
+citations, timeline, limitations, and capture provenance when present.
 `frontend/sample-deadline.json` is explicitly labeled as a synthetic demo, not a
 measured capture.
 
@@ -150,9 +154,15 @@ always copied from the deterministic report, and any cited JSON Pointer not
 already present in the report is rejected. The result includes model, latency,
 token usage, remediation steps, caveats, and cited pointers.
 
-If no key is configured, deterministic analysis and counterfactuals work
-normally, `/healthz` reports `ai_briefing: false`, and the dashboard disables the
-briefing button with a clear configuration message. When configured, the
+Using Nexus or Fireworks while developing the project does not automatically
+provide runtime credentials to this standalone application. Set the environment
+variables above in the process or container that serves CrashLens. If Nexus
+provides an OpenAI-compatible gateway, point `FIREWORKS_BASE_URL` at it and
+supply the gateway token through `FIREWORKS_API_KEY`.
+
+If no key is configured, deterministic analysis, counterfactuals, and Markdown
+exports work normally, `/healthz` reports `ai_briefing: false`, and the dashboard
+disables the briefing button with a clear configuration message. When configured, the
 dashboard shows a **Fireworks operator briefing** panel with summary, impact,
 remediation checklist, caveats, and grounded pointer chips. Briefings reset when
 evidence changes and can be regenerated for the current counterfactual state.

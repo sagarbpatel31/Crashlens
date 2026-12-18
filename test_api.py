@@ -101,6 +101,22 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/counterfactual?without=/run_id",
                                           content=json.dumps(synthetic_deadline())).status_code, 422)
 
+    def test_markdown_export_and_counterfactual(self):
+        payload = json.dumps(synthetic_deadline())
+        response = self.client.post("/api/v1/export", content=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.headers["content-type"].startswith("text/markdown"))
+        self.assertIn("attachment; filename=", response.headers["content-disposition"])
+        self.assertIn("# CrashLens Incident Report", response.text)
+        self.assertIn("`deadline`", response.text)
+        self.assertIn("`/signals/0`", response.text)
+        self.assertIn("## Investigation timeline", response.text)
+        cf = self.client.post("/api/v1/export?without=/signals/0", content=payload)
+        self.assertEqual(cf.status_code, 200)
+        self.assertIn("`insufficient_evidence`", cf.text)
+        self.assertEqual(self.client.post("/api/v1/export?format=pdf", content=payload).status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/export?without=/run_id", content=payload).status_code, 422)
+
     def test_run_history_is_idempotent_by_bundle_hash(self):
         self.assertEqual(self.client.get("/api/v1/runs").json(), [])
         payload = synthetic_deadline()

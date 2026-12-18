@@ -62,8 +62,8 @@ async function api(path, options = {}) {
   return body;
 }
 
-async function apiText(path) {
-  const response = await fetch(path, withAuthHeaders({ cache: "no-store" }));
+async function apiText(path, options = {}) {
+  const response = await fetch(path, withAuthHeaders({ cache: "no-store", ...options }));
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.text();
 }
@@ -403,6 +403,32 @@ async function generateBriefing() {
   }
 }
 
+async function downloadReport() {
+  if (!state.originalRawText || !state.currentReport) return;
+  const params = new URLSearchParams();
+  state.removed.forEach((pointer) => params.append("without", pointer));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  try {
+    const markdown = await apiText(`/api/v1/export${suffix}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: state.originalRawText,
+    });
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `crashlens-${state.currentReport.run_id}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast("Markdown report downloaded");
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
 async function saveRun() {
   if (!state.originalRawText || state.savedDigest) return;
   try {
@@ -480,6 +506,7 @@ function bindEvents() {
 
   $("#save-run").addEventListener("click", saveRun);
   $("#generate-briefing").addEventListener("click", generateBriefing);
+  $("#download-report").addEventListener("click", downloadReport);
   $("#reset-counterfactual").addEventListener("click", resetCounterfactual);
   $("#refresh-runs").addEventListener("click", refreshRuns);
 

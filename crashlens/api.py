@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from . import EvidenceRemovalError, IncidentBundle, Investigation, analyze, evaluate_counterfactual, remove_evidence
 from .briefing import BriefingError, BriefingUnavailable, generate_briefing
+from .export import render_markdown
 from .__main__ import MAX_BUNDLE_BYTES, parse_bundle_bytes
 from .schemas import CounterfactualReport, OperatorBriefing, RunSummary, StoredRun
 from .store import RunStore
@@ -104,6 +105,21 @@ def create_app(db_path=None) -> FastAPI:
             raise HTTPException(status_code=503, detail=str(exc)) from None
         except BriefingError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    @app.post("/api/v1/export", dependencies=auth)
+    async def export_report(request: Request):
+        if request.query_params.get("format", "markdown").lower() not in {"markdown", "md"}:
+            raise HTTPException(status_code=422, detail="only markdown export is supported")
+        pointers = request.query_params.getlist("without")
+        bundle = await read_bundle(request)
+        try:
+            derived = remove_evidence(bundle, pointers) if pointers else bundle
+            report = analyze(derived)
+        except EvidenceRemovalError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        markdown = render_markdown(report, derived)
+        return Response(content=markdown, media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="crashlens-{report.run_id}.md"'})
 
     @app.post("/api/v1/runs", response_model=StoredRun, status_code=201, dependencies=auth)
     async def save_run(request: Request):
