@@ -91,6 +91,12 @@ button { cursor: pointer; }
   background: rgba(8, 13, 25, .6); color: var(--text); outline: none;
 }
 .key-input:focus { border-color: var(--accent); }
+.demo-row { display: flex; gap: 8px; margin-top: 12px; }
+.demo-select {
+  flex: 1; min-width: 0; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--border);
+  background: rgba(8, 13, 25, .6); color: var(--text);
+}
+.demo-row button { flex: 0 0 auto; }
 
 button.primary, button.secondary, button.ghost, button.icon-btn {
   border-radius: 9px; border: 1px solid var(--border); padding: 9px 13px;

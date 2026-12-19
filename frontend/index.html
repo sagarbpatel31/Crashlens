@@ -27,7 +27,15 @@
           <span class="file-title">Choose incident bundle JSON</span>
           <small>One execution per bundle · max 8 MiB</small>
         </label>
-        <button id="load-sample" class="secondary wide">Load synthetic demo</button>
+        <div class="demo-row">
+          <select id="demo-select" class="demo-select" aria-label="Synthetic demo">
+            <option value="/sample-deadline.json">Deadline termination</option>
+            <option value="/sample-oom.json">OOM kill</option>
+            <option value="/sample-healthy.json">Healthy completion</option>
+            <option value="/sample-insufficient.json">Insufficient evidence</option>
+          </select>
+          <button id="load-sample" class="secondary">Load synthetic demo</button>
+        </div>
         <p class="hint">Bundles are validated strictly and never modified.</p>
       </section>
 

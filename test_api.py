@@ -35,12 +35,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn("CrashLens", page.text)
         self.assertEqual(self.client.get("/app.js").status_code, 200)
-        sample = self.client.get("/sample-deadline.json")
-        self.assertEqual(sample.status_code, 200)
-        self.assertIn("synthetic", sample.json()["scenario"])
-        analyzed = self.client.post("/api/v1/analyze", content=sample.content)
-        self.assertEqual(analyzed.status_code, 200)
-        self.assertEqual(analyzed.json()["verdict"], "deadline")
+        for name, verdict in (("deadline", "deadline"), ("oom", "oom"),
+                              ("healthy", "healthy"), ("insufficient", "insufficient_evidence")):
+            with self.subTest(sample=name):
+                sample = self.client.get(f"/sample-{name}.json")
+                self.assertEqual(sample.status_code, 200)
+                self.assertIn("synthetic", sample.json()["scenario"])
+                analyzed = self.client.post("/api/v1/analyze", content=sample.content)
+                self.assertEqual(analyzed.status_code, 200)
+                self.assertEqual(analyzed.json()["verdict"], verdict)
 
     def test_health_and_schemas(self):
         self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False, "ai_briefing": False})

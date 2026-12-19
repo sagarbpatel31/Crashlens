@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "run_id": "synthetic-demo-oom",
+  "container_id": "synthetic-demo-oom-container",
+  "image": "synthetic-demo-image",
+  "input": "96x1MiB-byte-index-v1",
+  "memory_mb": 48,
+  "deadline_s": 15,
+  "scenario": "synthetic-demo-not-measured",
+  "runtime": {
+    "StartedAt": "2026-12-14T20:00:00.000000000Z",
+    "FinishedAt": "2026-12-14T20:00:02.000000000Z",
+    "ExitCode": 137,
+    "OOMKilled": true
+  },
+  "worker": [
+    {
+      "kind": "warning",
+      "at": "2026-12-14T20:00:00.000000000Z",
+      "message": "storage timeout, retry succeeded"
+    }
+  ],
+  "oom_events": [
+    {
+      "time_ns": 1797278401000000000,
+      "action": "oom"
+    }
+  ]
+}

@@ -476,3 +476,39 @@ grace, and no stop correlation token or signed attestation.
 Unchanged: no live Fireworks key validation, shared API key without per-user
 scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
 grace, and no stop correlation token or signed attestation.
+
+## 2026-12-18 (America/Los_Angeles) — synthetic demo gallery and hackathon documentation
+
+- **Task:** Make the live demo self-contained and document the architecture and
+  judge walkthrough.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `9a20d93`; these changes are in the working tree.
+
+### Changes
+
+- Added explicitly labeled synthetic fixtures for OOM, deadline, healthy, and
+  insufficient evidence. All retain the same worker warning and input protocol.
+- Replaced the single demo button with a synthetic-demo selector; the synthetic
+  banner remains visible for every fixture.
+- Added `docs/DEMO.md` with a timed walkthrough, CLI backup, Fireworks optional
+  path, real Docker calibration notes, and judge talking points.
+- Added `docs/ARCHITECTURE.md` with Mermaid diagrams and trust boundaries:
+  deterministic evidence first, AI explanation second.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 81 discovered; 80 passed, opt-in Docker test skipped. |
+| Full Docker suite | 81/81 passed in 23.950 s. |
+| Sample CLI checks | deadline → `deadline`, oom → `oom`, healthy → `healthy`, insufficient → `insufficient_evidence`. |
+| API frontend test | All four samples served, labeled synthetic, and classified as expected. |
+| Browser gallery | All four selector values produced the expected verdict badges and visible synthetic banners. |
+| Browser save/compare | Synthetic OOM and deadline saved, compared, and produced the expected shared-warning summary and `Left: oom` delta. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+Unchanged: no live Fireworks key validation, shared API key without per-user
+scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
+grace, and no stop correlation token or signed attestation.

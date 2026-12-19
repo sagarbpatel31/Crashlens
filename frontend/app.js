@@ -606,7 +606,8 @@ function bindEvents() {
 
   $("#load-sample").addEventListener("click", async () => {
     try {
-      const response = await fetch(`/sample-deadline.json?t=${Date.now()}`, { cache: "no-store" });
+      const path = $("#demo-select").value;
+      const response = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load the synthetic demo.");
       await analyzeRaw(await response.text());
     } catch (error) {

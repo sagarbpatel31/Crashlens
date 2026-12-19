@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "run_id": "synthetic-demo-healthy",
+  "container_id": "synthetic-demo-healthy-container",
+  "image": "synthetic-demo-image",
+  "input": "96x1MiB-byte-index-v1",
+  "memory_mb": 192,
+  "deadline_s": 15,
+  "scenario": "synthetic-demo-not-measured",
+  "runtime": {
+    "StartedAt": "2026-12-14T20:00:00.000000000Z",
+    "FinishedAt": "2026-12-14T20:00:02.000000000Z",
+    "ExitCode": 0,
+    "OOMKilled": false
+  },
+  "worker": [
+    {
+      "kind": "warning",
+      "at": "2026-12-14T20:00:00.000000000Z",
+      "message": "storage timeout, retry succeeded"
+    },
+    {
+      "kind": "complete",
+      "at": "2026-12-14T20:00:02.000000000Z",
+      "records": 96,
+      "checksum": "5a38c7db7f1a2f9055e1ad1a9e65c0a4df610775b1dc2c216a45e59e5b301926"
+    }
+  ]
+}

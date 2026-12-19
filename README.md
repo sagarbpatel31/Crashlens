@@ -139,8 +139,13 @@ and deadline capture can both exit 137 with the same worker warning while the
 comparison highlights `oom_killed`, signal count, supervisor events, OOM events,
 duration, and other evidence deltas. The comparison view links back into either
 incident.
-`frontend/sample-deadline.json` is explicitly labeled as a synthetic demo, not a
-measured capture.
+`frontend/sample-deadline.json`, `sample-oom.json`, `sample-healthy.json`, and
+`sample-insufficient.json` are explicitly labeled as synthetic demos, not
+measured captures. They let the full dashboard, counterfactual, and comparison
+flows run offline without Docker or a Fireworks key.
+
+See [the demo script](docs/DEMO.md) for a three-minute walkthrough and
+[the architecture overview](docs/ARCHITECTURE.md) for trust boundaries and data flow.
 
 ### Fireworks operator briefing
 
