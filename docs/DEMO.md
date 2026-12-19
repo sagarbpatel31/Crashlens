@@ -22,6 +22,7 @@ Open <http://127.0.0.1:8765/>.
    - verdict `OOM`;
    - exit 137 and `OOMKilled=true` citations;
    - the cited Docker OOM event;
+   - the **Proof** tab showing exit 137, OOM attribution, and no competing stop evidence;
    - the synthetic-fixture banner, so nobody mistakes it for measured data.
 3. Say: “The verdict is deterministic. The model does not decide it.”
 

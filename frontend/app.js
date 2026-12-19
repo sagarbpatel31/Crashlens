@@ -173,6 +173,29 @@ function renderTimeline(report) {
   });
 }
 
+function renderProof(checks) {
+  const list = $("#proof-list");
+  list.replaceChildren();
+  if (!checks || !checks.length) {
+    list.append(el("p", "empty", "No rule trace was produced."));
+    return;
+  }
+  checks.forEach((check) => {
+    const item = el("div", "proof-item");
+    const head = el("div", "proof-head");
+    head.append(el("span", `proof-status ${check.status}`, check.status));
+    head.append(el("span", "proof-label", check.label));
+    item.append(head);
+    item.append(el("div", "proof-observation", check.observation));
+    if (check.pointers && check.pointers.length) {
+      const pointers = el("div", "pointer-chips");
+      check.pointers.forEach((pointer) => pointers.append(el("span", "pointer-chip", pointer)));
+      item.append(pointers);
+    }
+    list.append(item);
+  });
+}
+
 function renderCitations(report, target, className, emptyText) {
   const list = $(target);
   list.replaceChildren();
@@ -237,6 +260,7 @@ function renderReport() {
   $("#save-run").textContent = state.savedDigest ? "Saved" : "Save run";
 
   renderTimeline(report);
+  renderProof(report.checks);
   renderCitations(report.citations, "#citation-list", "", "No citations were produced.");
   renderCitations(report.limitations, "#limitation-list", "limitation", "No limitations were reported.");
   $("#raw-bundle").textContent = state.originalRawText;

@@ -155,6 +155,7 @@
 
         <div class="tabs" role="tablist" aria-label="Investigation details">
           <button class="tab active" data-tab="timeline" role="tab" aria-selected="true">Timeline</button>
+          <button class="tab" data-tab="proof" role="tab" aria-selected="false">Proof</button>
           <button class="tab" data-tab="citations" role="tab" aria-selected="false">Citations</button>
           <button class="tab" data-tab="limitations" role="tab" aria-selected="false">Limitations</button>
           <button class="tab" data-tab="raw" role="tab" aria-selected="false">Raw bundle</button>
@@ -163,6 +164,11 @@
         <section id="tab-timeline" class="tab-panel active">
           <div class="panel-head"><h2>Investigation timeline</h2><span class="pill">Clock order as claimed</span></div>
           <div id="timeline-list" class="timeline"></div>
+        </section>
+
+        <section id="tab-proof" class="tab-panel">
+          <div class="panel-head"><h2>Decision proof</h2><span class="pill">Deterministic rule trace</span></div>
+          <div id="proof-list" class="proof-list"></div>
         </section>
 
         <section id="tab-citations" class="tab-panel">

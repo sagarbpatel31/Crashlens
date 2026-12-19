@@ -166,6 +166,14 @@ class TimelineEntry(StrictModel):
     pointer: str
 
 
+class DecisionCheck(StrictModel):
+    name: str
+    label: str
+    status: Literal["pass", "fail", "missing", "conflict", "uncertain"]
+    observation: str
+    pointers: list[str] = Field(default_factory=list)
+
+
 class Investigation(StrictModel):
     report_version: Literal[1] = 1
     run_id: Identifier
@@ -176,6 +184,7 @@ class Investigation(StrictModel):
     citations: list[Citation]
     timeline: list[TimelineEntry]
     limitations: list[Citation]
+    checks: list[DecisionCheck] = Field(default_factory=list)
 
 
 class CounterfactualReport(StrictModel):

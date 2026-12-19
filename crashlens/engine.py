@@ -1,6 +1,7 @@
 """Deterministic, abstention-first rules for one recorded execution."""
 from .ordering import assess_deadline_order, clock_offset_bounds
-from .schemas import Citation, IncidentBundle, Investigation, TimelineEntry, Verdict, WorkerComplete
+from .schemas import (Citation, DecisionCheck, IncidentBundle, Investigation, TimelineEntry,
+                      Verdict, WorkerComplete)
 from .timebase import epoch_ns, utc_stamp
 from .workload import EXPECTED_OUTPUT
 
@@ -109,10 +110,195 @@ def analyze(bundle: IncidentBundle) -> Investigation:
     oom_confirmed = oom is True or (oom is None and bool(in_window_oom))
     oom_conflict = oom is False and bool(in_window_oom)
 
+    def _build_checks(verdict):
+        checks = []
+
+        def add(name, label, status, observation, pointers=()):
+            checks.append(DecisionCheck(name=name, label=label, status=status,
+                                        observation=observation, pointers=list(pointers)))
+
+        exit_pointers = ["/runtime/ExitCode"] if runtime is not None else []
+        if exit_code is None:
+            add("exit_code", "Runtime exit code", "missing", "Runtime exit code is unavailable.", exit_pointers)
+        elif exit_code == 137 and verdict in (Verdict.OOM, Verdict.DEADLINE):
+            add("exit_code", "Runtime exit code", "pass", "Exit code 137 is present.", exit_pointers)
+        elif exit_code == 0 and verdict is Verdict.HEALTHY:
+            add("exit_code", "Runtime exit code", "pass", "Exit code 0 is present.", exit_pointers)
+        elif verdict is Verdict.CONFLICTING:
+            add("exit_code", "Runtime exit code", "conflict",
+                f"Exit code {exit_code} conflicts with another terminal observation.", exit_pointers)
+        elif verdict is Verdict.INSUFFICIENT and exit_code in (0, 137):
+            add("exit_code", "Runtime exit code", "pass",
+                f"Exit code {exit_code} is present, but other decisive evidence is missing.", exit_pointers)
+        else:
+            add("exit_code", "Runtime exit code", "fail",
+                f"Exit code {exit_code} does not satisfy a supported verdict.", exit_pointers)
+
+        if verdict is Verdict.OOM:
+            if oom is True:
+                add("oom_attribution", "OOM attribution", "pass", "Runtime OOM attribution is true.",
+                    ["/runtime/OOMKilled"])
+            elif in_window_oom:
+                add("oom_event", "OOM event", "pass", "Docker recorded an in-window OOM event.",
+                    [f"/oom_events/{i}" for i, _ in in_window_oom])
+            else:
+                add("oom_attribution", "OOM attribution", "missing" if oom is None else "fail",
+                    "No affirmative OOM attribution is available.", ["/runtime/OOMKilled"])
+            stop_pointers = ([f"/supervisor/{i}/at" for i, _ in expiry]
+                             + [f"/signals/{i}" for i, _ in kills]
+                             + [f"/supervisor/{i}/at" for i, _ in ack])
+            if expiry or kills or ack:
+                add("competing_stop", "Competing stop evidence", "conflict",
+                    "Stop evidence is also present.", stop_pointers)
+            else:
+                add("competing_stop", "Competing stop evidence", "pass",
+                    "No deadline expiry, SIGKILL or stop acknowledgement was observed.")
+        elif verdict is Verdict.DEADLINE:
+            if oom is False:
+                add("oom_attribution", "OOM attribution", "pass", "Runtime OOM attribution is false.",
+                    ["/runtime/OOMKilled"])
+            elif oom is None:
+                add("oom_attribution", "OOM attribution", "missing",
+                    "OOM attribution is unavailable; the deadline chain is independently supported.",
+                    ["/runtime/OOMKilled"])
+            else:
+                add("oom_attribution", "OOM attribution", "conflict", "Runtime OOM attribution is true.",
+                    ["/runtime/OOMKilled"])
+            add("deadline_expiry", "Deadline expiry",
+                "pass" if len(expiry) == 1 else ("missing" if not expiry else "conflict"),
+                "Deadline expiry was recorded." if len(expiry) == 1 else (
+                    "No deadline expiry was recorded." if not expiry else "Multiple deadline expiry records exist."),
+                [f"/supervisor/{i}/at" for i, _ in expiry])
+            add("sigkill", "SIGKILL signal 9",
+                "pass" if len(kills) == 1 else ("missing" if not kills else "conflict"),
+                "Docker recorded signal 9." if len(kills) == 1 else (
+                    "No signal 9 event was recorded." if not kills else "Multiple signal 9 events exist."),
+                [f"/signals/{i}" for i, _ in kills])
+            add("stop_ack", "Stop acknowledgement",
+                "pass" if len(ack) == 1 else ("missing" if not ack else "conflict"),
+                "Stop acknowledgement was recorded." if len(ack) == 1 else (
+                    "No stop acknowledgement was recorded." if not ack else "Multiple acknowledgements exist."),
+                [f"/supervisor/{i}/at" for i, _ in ack])
+            ordering_status = "pass" if chain else ("uncertain" if offset_uncertain else "fail")
+            if chain and bundle.clock_probes:
+                ordering_observation = "The stop chain holds for every clock offset allowed by the probes."
+            elif chain:
+                ordering_observation = "The raw daemon and host timestamps satisfy the stop chain."
+            else:
+                ordering_observation = (
+                    "Measured clock uncertainty overlaps the required stop ordering." if offset_uncertain else
+                    (order_problem or "The stop chain is incomplete.")
+                )
+            add("ordering", "Deadline ordering", ordering_status, ordering_observation,
+                [f"/clock_probes/{i}" for i in range(len(bundle.clock_probes))] if bundle.clock_probes else
+                [f"/supervisor/{i}/at" for i, _ in expiry] + [f"/signals/{i}" for i, _ in kills])
+        elif verdict is Verdict.HEALTHY:
+            add("oom_attribution", "OOM attribution", "pass" if oom is not True else "conflict",
+                "Runtime OOM attribution is not true." if oom is not True else "Runtime OOM attribution is true.",
+                ["/runtime/OOMKilled"])
+            add("failure_evidence", "Failure evidence",
+                "pass" if not (expiry or kills or ack or in_window_oom) else "conflict",
+                "No failure or stop evidence was observed." if not (expiry or kills or ack or in_window_oom)
+                else "Failure or stop evidence conflicts with healthy completion.")
+            expected = EXPECTED_OUTPUT.get(bundle.input)
+            completion_pointers = [f"/worker/{i}" for i, _ in completions]
+            if expected is None:
+                add("completion_contract", "Output contract", "missing",
+                    "No expected output contract is registered for the declared input.",
+                    ["/input"] if bundle.input else [])
+            elif completions and completion_claims == {(expected.records, expected.checksum)}:
+                add("completion_contract", "Output contract", "pass",
+                    "Worker completion count and checksum match the expected contract.",
+                    completion_pointers + ["/input"])
+            elif completions:
+                add("completion_contract", "Output contract", "fail",
+                    "Worker completion does not match the expected count and checksum.",
+                    completion_pointers + ["/input"])
+            else:
+                add("completion_contract", "Output contract", "missing",
+                    "No worker completion record was captured.", ["/input"] if bundle.input else [])
+        elif verdict is Verdict.CONFLICTING:
+            conflict_pointers = []
+            if oom is True and chain:
+                conflict_pointers = ["/runtime/OOMKilled"] + [f"/signals/{i}" for i, _ in kills]
+                add("oom_deadline_conflict", "OOM vs deadline", "conflict",
+                    "Runtime OOM attribution and a complete deadline chain coexist.", conflict_pointers)
+            if exit_code == 137 and oom_conflict:
+                add("oom_event_conflict", "OOM event conflict", "conflict",
+                    "Runtime OOM attribution is false while Docker recorded an in-window OOM event.",
+                    ["/runtime/OOMKilled"] + [f"/oom_events/{i}" for i, _ in in_window_oom])
+            if exit_code == 0 and (oom is True or in_window_oom or expiry or kills or ack):
+                add("exit_zero_conflict", "Exit zero conflict", "conflict",
+                    "Exit zero conflicts with failure evidence.", exit_pointers)
+            if len(completion_claims) > 1:
+                add("completion_conflict", "Completion conflict", "conflict",
+                    "Worker reported incompatible completion claims.",
+                    [f"/worker/{i}" for i, _ in completions])
+            if exit_code == 137 and oom_confirmed and expiry and not (oom is True and chain):
+                add("oom_deadline_conflict", "OOM vs deadline", "conflict",
+                    "OOM evidence and a deadline-expiry request coexist.",
+                    ["/runtime/OOMKilled"] + [f"/supervisor/{i}/at" for i, _ in expiry])
+            if len(checks) == 1:
+                add("conflicting_evidence", "Conflicting evidence", "conflict",
+                    "Multiple affirmative observations cannot both explain this execution.")
+        else:
+            if oom is None:
+                add("oom_attribution", "OOM attribution", "missing",
+                    "Runtime OOM attribution is unavailable.", ["/runtime/OOMKilled"])
+            elif oom is True:
+                add("oom_attribution", "OOM attribution", "fail",
+                    "OOM attribution alone is insufficient because terminal evidence prevents an OOM verdict.",
+                    ["/runtime/OOMKilled"])
+            elif not in_window_oom:
+                add("oom_attribution", "OOM attribution", "fail",
+                    "Runtime OOM attribution is false and no in-window OOM event was recorded.",
+                    ["/runtime/OOMKilled"])
+            if expiry or kills or ack:
+                add("deadline_expiry", "Deadline expiry",
+                    "pass" if len(expiry) == 1 else ("missing" if not expiry else "conflict"),
+                    "Deadline expiry was recorded." if len(expiry) == 1 else (
+                        "No deadline expiry was recorded." if not expiry else "Multiple deadline expiry records exist."),
+                    [f"/supervisor/{i}/at" for i, _ in expiry])
+                add("sigkill", "SIGKILL signal 9",
+                    "pass" if len(kills) == 1 else ("missing" if not kills else "conflict"),
+                    "Docker recorded signal 9." if len(kills) == 1 else (
+                        "No signal 9 event was recorded." if not kills else "Multiple signal 9 events exist."),
+                    [f"/signals/{i}" for i, _ in kills])
+                add("stop_ack", "Stop acknowledgement",
+                    "pass" if len(ack) == 1 else ("missing" if not ack else "conflict"),
+                    "Stop acknowledgement was recorded." if len(ack) == 1 else (
+                        "No stop acknowledgement was recorded." if not ack else "Multiple acknowledgements exist."),
+                    [f"/supervisor/{i}/at" for i, _ in ack])
+                add("ordering", "Deadline ordering",
+                    "uncertain" if offset_uncertain else ("fail" if order_problem else "missing"),
+                    "Measured clock uncertainty overlaps the required stop ordering." if offset_uncertain else
+                    (order_problem or "The deadline stop chain is incomplete."),
+                    ([f"/clock_probes/{i}" for i in range(len(bundle.clock_probes))]
+                     if bundle.clock_probes else
+                     [f"/supervisor/{i}/at" for i, _ in expiry] + [f"/signals/{i}" for i, _ in kills]))
+            if exit_code == 0:
+                expected = EXPECTED_OUTPUT.get(bundle.input)
+                completion_pointers = [f"/worker/{i}" for i, _ in completions]
+                if expected is None:
+                    add("completion_contract", "Output contract", "missing",
+                        "No expected output contract is registered for the declared input.")
+                elif not completions:
+                    add("completion_contract", "Output contract", "missing",
+                        "No worker completion record was captured.", completion_pointers)
+                elif completion_claims != {(expected.records, expected.checksum)}:
+                    add("completion_contract", "Output contract", "fail",
+                        "Worker completion does not match the expected count and checksum.",
+                        completion_pointers + ["/input"])
+            if len(checks) == 1:
+                add("decisive_evidence", "Decisive evidence", "missing",
+                    "No supported verdict or verified completion was established.")
+        return checks
+
     def report(verdict, reason, next_check, facts):
         return Investigation(run_id=bundle.run_id, container_id=bundle.container_id,
                              verdict=verdict, reason=reason, next_check=next_check,
-                             citations=facts, timeline=_timeline(bundle), limitations=limitations)
+                             citations=facts, timeline=_timeline(bundle), limitations=limitations,
+                             checks=_build_checks(verdict))
 
     if exit_code == 137 and chain and (oom is True or in_window_oom):
         return report(Verdict.CONFLICTING, "Runtime OOM evidence and a corroborated deadline stop both explain exit 137.",

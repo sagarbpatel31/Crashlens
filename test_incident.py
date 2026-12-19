@@ -67,6 +67,55 @@ class EngineTests(unittest.TestCase):
                 self.assertTrue(result.next_check)
                 self.assertNotIn("warning", [c.observation for c in result.citations])
 
+    def test_decision_proof_checks_for_each_verdict(self):
+        cases = [
+            (synthetic(oom=True), Verdict.OOM, {"exit_code", "oom_attribution", "competing_stop"}),
+            (synthetic_deadline(), Verdict.DEADLINE,
+             {"exit_code", "deadline_expiry", "sigkill", "stop_ack", "ordering"}),
+            (synthetic_healthy(), Verdict.HEALTHY,
+             {"exit_code", "failure_evidence", "completion_contract"}),
+            (synthetic(), Verdict.INSUFFICIENT, {"exit_code", "oom_attribution"}),
+            (synthetic_deadline(True), Verdict.CONFLICTING, {"oom_deadline_conflict"}),
+        ]
+        for raw, verdict, expected_names in cases:
+            with self.subTest(verdict=verdict):
+                report = investigate(raw)
+                self.assertIs(report.verdict, verdict)
+                names = {check.name for check in report.checks}
+                self.assertTrue(expected_names <= names, names)
+                self.assertEqual(len(names), len(report.checks), "check names should be unique")
+                if verdict is not Verdict.INSUFFICIENT:
+                    self.assertNotIn("fail", [check.status for check in report.checks])
+                if verdict is Verdict.INSUFFICIENT:
+                    self.assertTrue(any(check.status in {"missing", "fail", "uncertain"}
+                                        for check in report.checks))
+                for check in report.checks:
+                    for pointer in check.pointers:
+                        node = raw
+                        for part in pointer.split("/")[1:]:
+                            if isinstance(node, list):
+                                node = node[int(part)]
+                            else:
+                                self.assertIn(part, node)
+                                node = node[part]
+                        if check.status == "pass":
+                            self.assertIsNotNone(node)
+
+    def test_clock_uncertainty_marks_ordering_check_uncertain(self):
+        bundle = synthetic_deadline()
+        bundle["signals"][0]["time_ns"] = epoch_ns(FINISH) - 2_000_000
+        bundle["supervisor"][0]["at"] = "2026-12-14T20:00:02.001600000Z"
+        bundle["supervisor"][1]["at"] = "2026-12-14T20:00:02.021600000Z"
+        before = epoch_ns(START) - 100_000_000
+        bundle["clock_probes"] = [
+            {"phase": "before_start", "host_before_ns": before,
+             "daemon_time_ns": before + 20_000_000 - 17_000_000, "host_after_ns": before + 40_000_000}
+        ]
+        report = investigate(bundle)
+        ordering = next(check for check in report.checks if check.name == "ordering")
+        self.assertEqual(ordering.status, "uncertain")
+        self.assertTrue(ordering.pointers)
+
     def test_removing_decisive_streams_independently_or_together(self):
         original = synthetic_deadline()
         for removed in (("supervisor",), ("signals",), ("supervisor", "signals")):

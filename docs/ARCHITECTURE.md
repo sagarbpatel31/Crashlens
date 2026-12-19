@@ -51,8 +51,9 @@ text when deciding a verdict.
 | `conflicting_evidence` | Affirmative observations that cannot both explain the execution, such as OOM plus a deadline request, or exit zero plus stop evidence. |
 | `insufficient_evidence` | Missing decisive records, ambiguous ordering, or clock uncertainty overlapping the required chain. |
 
-Every report includes resolvable JSON Pointers, a clock-labeled timeline, and
-explicit limitations. A capture without clock probes uses raw ordering; inverted
+Every report includes resolvable JSON Pointers, a clock-labeled timeline,
+explicit limitations, and a structured decision proof whose checks carry
+`pass`, `fail`, `missing`, `conflict`, or `uncertain` statuses. A capture without clock probes uses raw ordering; inverted
 timestamps abstain.
 
 ## Counterfactual analysis

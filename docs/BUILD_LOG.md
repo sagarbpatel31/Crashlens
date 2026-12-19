@@ -512,3 +512,41 @@ grace, and no stop correlation token or signed attestation.
 Unchanged: no live Fireworks key validation, shared API key without per-user
 scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
 grace, and no stop correlation token or signed attestation.
+
+## 2026-12-19 (America/Los_Angeles) — structured decision proof trace
+
+- **Task:** Make the deterministic rule trace explicit in reports, API responses,
+  and the dashboard.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `9acb59a`; these changes are in the working tree.
+
+### Changes
+
+- Added `DecisionCheck` schema and `checks` to `Investigation` with statuses
+  `pass`, `fail`, `missing`, `conflict`, and `uncertain`.
+- Engine emits verdict-specific proof checks with observations and JSON pointers:
+  exit code, OOM attribution/event, competing stop evidence, deadline expiry,
+  SIGKILL, acknowledgement, clock-aware ordering, completion contract, and
+  conflict conditions.
+- Dashboard adds a **Proof** tab showing status-coded checks and pointer chips.
+- Insufficient exit-137/exit-0 cases now show exit code as present while exposing
+  the missing/failed decisive evidence; duplicate OOM/deadline conflict checks were
+  removed.
+- Updated README, demo script, and architecture documentation.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| Default suite | 83 discovered; 82 passed, opt-in Docker test skipped. |
+| Full Docker suite | 83/83 passed in 22.741 s. |
+| Proof unit tests | OOM produced 3 passing checks; deadline produced 6 passing checks; healthy included completion contract; insufficient exposed failed/missing evidence; conflicting evidence produced unique conflict checks; clock uncertainty marked ordering `uncertain`; all pointers resolved. |
+| Browser proof | Deadline showed six PASS checks with pointer chips; OOM showed three PASS checks; insufficient showed FAIL evidence; no page errors. |
+| Container proof | Rebuilt container ran as `crashlens`, health `healthy`; real deadline analysis returned six passing checks including ordering; container removed. |
+| Static checks | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+
+### Remaining limits
+
+Unchanged: no live Fireworks key validation, shared API key without per-user
+scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
+grace, and no stop correlation token or signed attestation.

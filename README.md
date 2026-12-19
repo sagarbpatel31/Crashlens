@@ -18,7 +18,8 @@ python -m unittest -v
 ```
 
 The CLI emits a JSON investigation with a verdict, reason, next check, citations,
-limitations, and a clock-labeled timeline. Exit status `0` means a report was
+limitations, a clock-labeled timeline, and a structured decision proof (checks with
+pass/fail/missing/conflict/uncertain statuses and JSON pointers). Exit status `0` means a report was
 produced, including when the verdict is conflicting or insufficient. Status `2`
 means the input could not be read or validated. Bundles are never modified.
 
@@ -128,8 +129,8 @@ API-key field and sends the header automatically. Leave the variable unset for
 local, unauthenticated development.
 
 The dashboard provides bundle upload, saved runs, side-by-side saved-run
-comparison, verdict/next-check cards, clock-labeled timeline, citations,
-limitations, raw evidence, Markdown report download, and multi-evidence
+comparison, verdict/next-check cards, clock-labeled timeline, Decision Proof
+rule trace, citations, limitations, raw evidence, Markdown report download, and multi-evidence
 counterfactual removal with per-evidence restore and reset. Array indices are mapped back to the original capture when evidence has
 already been removed. Markdown exports include the deterministic decision,
 citations, timeline, limitations, and capture provenance when present.

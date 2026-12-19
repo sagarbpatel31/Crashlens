@@ -241,6 +241,18 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .timeline-kind { font-weight: 700; font-size: 12px; text-transform: capitalize; }
 .timeline-pointer { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
 
+.proof-list { display: flex; flex-direction: column; gap: 9px; }
+.proof-item { padding: 12px 14px; border-radius: 11px; border: 1px solid var(--border); background: rgba(8, 13, 25, .42); display: flex; flex-direction: column; gap: 8px; }
+.proof-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.proof-status { font-size: 9px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; padding: 4px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.proof-status.pass { color: var(--green); background: rgba(74, 222, 128, .08); }
+.proof-status.fail { color: var(--red); background: rgba(251, 113, 133, .08); }
+.proof-status.missing { color: var(--muted); background: rgba(148, 166, 199, .08); }
+.proof-status.conflict { color: var(--amber); background: rgba(251, 191, 36, .08); }
+.proof-status.uncertain { color: var(--violet); background: rgba(196, 181, 253, .08); }
+.proof-label { font-weight: 700; font-size: 12.5px; }
+.proof-observation { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+
 .citation-list { display: flex; flex-direction: column; gap: 9px; }
 .citation-item {
   display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr) auto; gap: 14px;
