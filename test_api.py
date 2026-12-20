@@ -46,7 +46,7 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(analyzed.json()["verdict"], verdict)
 
     def test_health_and_schemas(self):
-        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False, "ai_briefing": False})
+        self.assertEqual(self.client.get("/healthz").json(), {"status": "ok", "report_version": 1, "auth_required": False, "ai_briefing": False, "rate_limit_per_minute": 0})
         bundle = self.client.get("/api/v1/schema/bundle").json()
         self.assertIn("IncidentBundle", bundle["title"])
         self.assertIn("clock_probes", bundle["properties"])
@@ -204,6 +204,7 @@ class ApiTests(unittest.TestCase):
                 health = client.get("/healthz").json()
                 self.assertEqual(health["auth_required"], True)
                 self.assertEqual(health["ai_briefing"], False)
+                self.assertEqual(health["rate_limit_per_minute"], 0)
                 self.assertEqual(client.get("/").status_code, 200)
                 payload = json.dumps(synthetic_deadline())
                 self.assertEqual(client.post("/api/v1/analyze", content=payload).status_code, 401)
@@ -213,6 +214,21 @@ class ApiTests(unittest.TestCase):
                                              headers={"X-API-Key": "test-secret"}).status_code, 200)
                 self.assertEqual(client.get("/api/v1/runs").status_code, 401)
                 self.assertEqual(client.get("/api/v1/runs", headers={"X-API-Key": "test-secret"}).status_code, 200)
+
+    def test_rate_limit_returns_429_and_retry_after(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"CRASHLENS_RATE_LIMIT_PER_MINUTE": "2"}, clear=False):
+            app = create_app(Path(self.temp.name) / "limited.sqlite3")
+            with TestClient(app) as client:
+                self.assertEqual(client.get("/healthz").json()["rate_limit_per_minute"], 2)
+                payload = json.dumps(synthetic_deadline())
+                self.assertEqual(client.post("/api/v1/analyze", content=payload).status_code, 200)
+                self.assertEqual(client.post("/api/v1/analyze", content=payload).status_code, 200)
+                limited = client.post("/api/v1/analyze", content=payload)
+                self.assertEqual(limited.status_code, 429)
+                self.assertIn("retry-after", limited.headers)
+                self.assertEqual(client.get("/healthz").status_code, 200)
 
     def test_cors_allows_local_frontend_origin(self):
         response = self.client.get("/healthz", headers={"Origin": "http://localhost:3000"})

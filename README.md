@@ -123,10 +123,17 @@ The frontend preserves the original JSON text end-to-end so JavaScript never
 rounds nanosecond integers before submitting analysis or counterfactuals.
 
 Set `CRASHLENS_API_KEY` to require `X-API-Key` on every `/api/v1/*` endpoint.
-`GET /healthz` reports `auth_required` and `ai_briefing` without exposing keys, and static
-frontend assets remain public. When configured, the dashboard shows a session-only
-API-key field and sends the header automatically. Leave the variable unset for
-local, unauthenticated development.
+`GET /healthz` reports `auth_required`, `ai_briefing`, and
+`rate_limit_per_minute` without exposing keys; static frontend assets remain
+public. When configured, the dashboard shows a session-only API-key field and
+sends the header automatically. Leave `CRASHLENS_API_KEY` unset for local,
+unauthenticated development.
+
+Set `CRASHLENS_RATE_LIMIT_PER_MINUTE` to a positive integer to apply a
+sliding-window limit to `/api/v1/*` per API key or client address. Limited
+requests return `429` with `Retry-After`; health and static assets remain
+available. The limiter is in-process, so multi-replica deployments should use a
+shared gateway/store limiter.
 
 The dashboard provides bundle upload, saved runs, side-by-side saved-run
 comparison, verdict/next-check cards, clock-labeled timeline, Decision Proof
@@ -145,8 +152,19 @@ incident.
 measured captures. They let the full dashboard, counterfactual, and comparison
 flows run offline without Docker or a Fireworks key.
 
-See [the demo script](docs/DEMO.md) for a three-minute walkthrough and
-[the architecture overview](docs/ARCHITECTURE.md) for trust boundaries and data flow.
+See [the demo script](docs/DEMO.md) for a three-minute walkthrough,
+[the architecture overview](docs/ARCHITECTURE.md) for trust boundaries and data flow,
+[the test matrix](docs/TEST_MATRIX.md) for verification commands, and
+[the submission brief](docs/SUBMISSION.md) for the hackathon narrative.
+
+Quick verification commands are also available through `make`:
+
+```sh
+make lint
+make test
+make test-docker
+make test-extended
+```
 
 ### Fireworks operator briefing
 

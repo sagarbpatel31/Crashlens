@@ -7,6 +7,7 @@ services:
       CRASHLENS_API_KEY: ${CRASHLENS_API_KEY:-}
       FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
       FIREWORKS_MODEL: ${FIREWORKS_MODEL:-accounts/fireworks/models/glm-5p3-flash}
+      CRASHLENS_RATE_LIMIT_PER_MINUTE: ${CRASHLENS_RATE_LIMIT_PER_MINUTE:-0}
       CRASHLENS_CORS_ORIGINS: ${CRASHLENS_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     volumes:
       - crashlens-data:/data

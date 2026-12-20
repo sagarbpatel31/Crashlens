@@ -1,4 +1,5 @@
 """HTTP API for CrashLens analysis, counterfactuals, and run history."""
+import hashlib
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ from .export import render_markdown
 from .__main__ import MAX_BUNDLE_BYTES, _nonfinite, _unique_object, parse_bundle_bytes
 from .schemas import CompareReport, CompareRequest, CounterfactualReport, OperatorBriefing, RunSummary, StoredRun
 from .provenance import verify_bundle_digest
+from .ratelimit import SlidingWindowLimiter
 from .store import RunStore
 
 
@@ -35,12 +37,26 @@ def create_app(db_path=None) -> FastAPI:
                        allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-API-Key"])
     store = RunStore(db_path)
     api_key = os.getenv("CRASHLENS_API_KEY", "")
+    try:
+        rate_limit = max(0, int(os.getenv("CRASHLENS_RATE_LIMIT_PER_MINUTE", "0")))
+    except ValueError:
+        rate_limit = 0
+    limiter = SlidingWindowLimiter(rate_limit) if rate_limit else None
     app.state.store = store
     app.state.auth_required = bool(api_key)
+    app.state.rate_limit_per_minute = rate_limit
 
-    def require_api_key(x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None):
+    def require_api_key(request: Request,
+                        x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None):
         if api_key and not secrets.compare_digest(x_api_key or "", api_key):
             raise HTTPException(status_code=401, detail="invalid or missing API key")
+        if limiter is not None:
+            identity = (hashlib.sha256(x_api_key.encode()).hexdigest() if x_api_key
+                        else (request.client.host if request.client else "unknown"))
+            allowed, _, retry = limiter.allow(identity)
+            if not allowed:
+                raise HTTPException(status_code=429, detail="rate limit exceeded",
+                                    headers={"Retry-After": str(retry)})
 
     auth = [Depends(require_api_key)]
 
@@ -68,7 +84,8 @@ def create_app(db_path=None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         return {"status": "ok", "report_version": 1, "auth_required": bool(api_key),
-                "ai_briefing": bool(os.getenv("FIREWORKS_API_KEY"))}
+                "ai_briefing": bool(os.getenv("FIREWORKS_API_KEY")),
+                "rate_limit_per_minute": rate_limit}
 
     @app.get("/api/v1/schema/bundle", dependencies=auth)
     def bundle_schema():

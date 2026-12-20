@@ -550,3 +550,42 @@ grace, and no stop correlation token or signed attestation.
 Unchanged: no live Fireworks key validation, shared API key without per-user
 scopes/rate limiting, possible VM clock jumps between probes, observed OOM-event
 grace, and no stop correlation token or signed attestation.
+
+## 2026-12-20 (America/Los_Angeles) — final hardening and full validation
+
+- **Task:** Add optional API rate limiting, repeatable test tooling, and final
+  submission/test documentation, then run the complete verification matrix.
+- **Tool provenance:** OpenAI Codex. Nexus execution was not observed or verified.
+- **Commit:** Baseline was `cbbc646`; these changes are in the working tree.
+
+### Final changes
+
+- Added thread-safe `SlidingWindowLimiter` and optional
+  `CRASHLENS_RATE_LIMIT_PER_MINUTE` protection on `/api/v1/*`, keyed by API-key
+  hash or client address. Limited requests return `429` with `Retry-After`.
+- `/healthz` reports `rate_limit_per_minute`; Docker Compose passes the variable.
+- Added `Makefile` targets for lint, unit tests, Docker tests, extended lab, and
+  local server startup.
+- Added `docs/TEST_MATRIX.md`, `docs/SUBMISSION.md`, and updated README/config docs.
+
+### Final validation
+
+| Check | Observed result |
+| --- | --- |
+| `make lint` | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+| Default suite | 86 discovered; 85 passed, opt-in Docker test skipped. |
+| Full Docker suite | 86/86 passed in 23.250 s. |
+| Extended Docker run | `runs/2b5e69efd5d94ff6b4169f666e5ce0e0`: 9/9 calibration checks PASS. Verdicts: healthy, oom (1 OOM event, 3 checks), deadline (6 checks), healthy, insufficient (silent137), insufficient (sigterm/143). Every capture had valid provenance, two clock probes, no collection issues, and expected checks. |
+| Final browser flow | OOM proof all PASS; removing OOMKilled + OOM event → insufficient; reset → OOM; save; deadline save; Markdown download 1,416 bytes; comparison reported shared warning/different verdict; mobile overflow 0 px; no page errors. |
+| Final container | Ran as `crashlens`, health `healthy`; health reported auth_required=true, ai_briefing=false, rate_limit_per_minute=2; unauthenticated request 401; authenticated deadline analysis returned 6 proof checks; comparison returned 200; third authenticated call returned 429 with `Retry-After: 59`; container removed. |
+| Cleanup | No disposable containers remain; temporary SQLite test files removed. |
+
+### Remaining limits
+
+- The rate limiter is in-process and per-replica; production multi-replica
+  deployments should use a shared gateway/store limiter.
+- One shared API key; no per-user identity or key rotation.
+- Live Fireworks model validation still requires a configured key.
+- VM clock jumps between probes still cause abstention.
+- OOM-event grace is observed Docker behavior, not a universal guarantee.
+- V1 still lacks a per-request stop correlation token and signed remote attestation.
