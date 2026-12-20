@@ -11,6 +11,8 @@ from .schemas import AiUsage, IncidentBundle, Investigation, OperatorBriefing
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
 DEFAULT_MODEL = "accounts/fireworks/models/glm-5p3-flash"
+DEFAULT_REASONING_EFFORT = "low"
+MAX_OUTPUT_TOKENS = 1500
 MAX_TIMELINE_EVENTS = 60
 MAX_PROMPT_CHARS = 32_000
 
@@ -49,9 +51,12 @@ _SYSTEM_PROMPT = """You are CrashLens's operator briefing assistant. The determi
 has already decided the verdict. You must not change, dispute, or invent a verdict.
 Use only the supplied report and evidence. Never infer causes from filenames,
 scenario labels, resource settings, or warning text. Every factual claim must be
-grounded in the supplied JSON pointers. If evidence is incomplete, say so in
-caveats. Return JSON only matching the requested schema. Keep the summary and
-impact concise and make remediation_steps concrete, safe, and ordered."""
+grounded in the supplied JSON pointers. cited_pointers must contain only exact
+strings copied verbatim from citations[].pointer, limitations[].pointer, or
+timeline[].pointer. Never construct, modify, or cite subfields or pointers absent
+from those lists. If evidence is incomplete, say so in caveats. Return JSON only
+matching the requested schema. Keep the summary and impact concise and make
+remediation_steps concrete, safe, and ordered."""
 
 
 def _evidence_package(report: Investigation) -> dict:
@@ -98,13 +103,14 @@ def generate_briefing(
     timeout: float = 30.0,
     transport: httpx.BaseTransport | None = None,
     removed_pointers: list[str] | None = None,
+    reasoning_effort: str | None = None,
 ) -> OperatorBriefing:
     """Ask Fireworks to explain an existing report without altering its verdict."""
-    key = api_key if api_key is not None else os.getenv("FIREWORKS_API_KEY", "")
+    key = (api_key if api_key is not None else os.getenv("FIREWORKS_API_KEY", "")).strip()
     if not key:
         raise BriefingUnavailable("FIREWORKS_API_KEY is not configured on this server")
-    model_name = model or os.getenv("FIREWORKS_MODEL", DEFAULT_MODEL)
-    endpoint = (base_url or os.getenv("FIREWORKS_BASE_URL", DEFAULT_BASE_URL)).rstrip("/")
+    model_name = model or os.getenv("FIREWORKS_MODEL") or DEFAULT_MODEL
+    endpoint = (base_url or os.getenv("FIREWORKS_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
     evidence = _evidence_package(report)
     user_content = json.dumps(evidence, separators=(",", ":"), ensure_ascii=False)
     if len(user_content) > MAX_PROMPT_CHARS:
@@ -115,13 +121,17 @@ def generate_briefing(
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": user_content},
         ],
-        "temperature": 0.1,
-        "max_tokens": 700,
+        "temperature": 0.0,
+        "max_tokens": MAX_OUTPUT_TOKENS,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "OperatorBriefing", "schema": _DRAFT_SCHEMA},
         },
     }
+    effort = (reasoning_effort if reasoning_effort is not None
+              else os.getenv("FIREWORKS_REASONING_EFFORT", DEFAULT_REASONING_EFFORT)).strip()
+    if effort:
+        payload["reasoning_effort"] = effort
     started = time.perf_counter()
     try:
         with httpx.Client(timeout=timeout, transport=transport) as client:
@@ -136,17 +146,32 @@ def generate_briefing(
         raise BriefingError(f"Fireworks returned HTTP {response.status_code}")
     try:
         body = response.json()
-        content = body["choices"][0]["message"]["content"]
+        choice = body["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise BriefingError("Fireworks response was truncated before producing briefing JSON")
+        content = choice["message"]["content"]
         draft = _Draft.model_validate(json.loads(content) if isinstance(content, str) else content)
+    except BriefingError:
+        raise
     except (ValueError, KeyError, TypeError, IndexError, ValidationError):
         raise BriefingError("Fireworks returned an invalid briefing payload") from None
     allowed = _allowed_pointers(report)
     unknown = [pointer for pointer in draft.cited_pointers if pointer not in allowed]
     if unknown:
-        raise BriefingError("Fireworks cited evidence pointers not present in the report")
+        raise BriefingError(
+            f"Fireworks cited {len(unknown)} evidence pointer(s) not present in the report"
+        )
+    if allowed and not draft.cited_pointers:
+        raise BriefingError("Fireworks briefing did not cite any evidence pointers")
+    response_model = body.get("model")
+    served_model = (response_model.strip()
+                    if isinstance(response_model, str) and response_model.strip() else None)
+    if served_model is not None and len(served_model) > 256:
+        raise BriefingError("Fireworks returned an invalid model identifier")
     return OperatorBriefing(
         provider="fireworks",
         model=model_name,
+        served_model=served_model,
         verdict=report.verdict,
         bundle_sha256=bundle_sha256(bundle),
         removed_pointers=list(removed_pointers or []),

@@ -292,7 +292,7 @@ function renderBriefing() {
   button.disabled = false;
   const metaParts = [
     "Fireworks",
-    briefing.model,
+    briefing.served_model || briefing.model,
     `${briefing.latency_ms} ms`,
     `Verdict fixed: ${verdictLabel(briefing.verdict)}`,
   ];

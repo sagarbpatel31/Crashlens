@@ -14,6 +14,7 @@ real Docker captures are stored locally under git-ignored `runs/`.
 | Comparison CLI | `python3 -m crashlens frontend/sample-oom.json --compare-with frontend/sample-deadline.json` | Same exit/warning, different verdict, deterministic deltas. |
 | Browser E2E | Start `make run`, open `http://127.0.0.1:8765/` | Demo gallery, proof tab, counterfactual removal/restore, comparison, briefing fallback, Markdown download, mobile layout. |
 | Container E2E | `docker build -t crashlens-app:e2e .` then run and probe `/healthz` and `/api/v1/*` | Non-root runtime, healthcheck, API-key gate, real capture analysis, persistence, comparison, export, and briefing. |
+| Live Fireworks validation | Load a key privately, then `make validate-fireworks` (or `make validate-fireworks KEY_FILE=private/fireworks.key`) | Official endpoint, authentication, structured response, fixed verdict, non-empty grounded citations, served model, latency, and token telemetry. A custom gateway is labeled separately. |
 
 ## Manual acceptance checklist
 

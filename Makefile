@@ -1,4 +1,4 @@
-.PHONY: test test-docker test-extended lint run lab
+.PHONY: test test-docker test-extended lint run lab validate-fireworks
 
 test:
 	python3 -m unittest -v
@@ -19,3 +19,6 @@ run:
 
 lab:
 	python3 lab.py
+
+validate-fireworks:
+	python3 scripts/validate_fireworks.py $(if $(KEY_FILE),--key-file "$(KEY_FILE)",)

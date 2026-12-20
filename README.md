@@ -174,7 +174,6 @@ engine decides the verdict, citations, limitations, and next check. When
 that report only:
 
 ```sh
-export FIREWORKS_API_KEY=...
 export FIREWORKS_MODEL=accounts/fireworks/models/glm-5p3-flash  # optional override
 python -m uvicorn crashlens.api:app --host 127.0.0.1 --port 8765
 ```
@@ -183,22 +182,77 @@ The request sends the verdict, reason, next check, citations, limitations, and a
 bounded timeline subset to the Fireworks chat-completions API with structured
 JSON output. It does **not** send scenario labels, resource settings, warning
 text, or the raw bundle. The response is validated by Pydantic, the verdict is
-always copied from the deterministic report, and any cited JSON Pointer not
-already present in the report is rejected. The result includes model, latency,
-token usage, remediation steps, caveats, and cited pointers.
+always copied from the deterministic report, the briefing must cite at least one
+report pointer when evidence exists, and any cited JSON Pointer not already
+present in the report is rejected. The result includes the requested model, the
+response-reported served model when present, latency, token usage, remediation
+steps, caveats, and cited pointers.
 
 Using Nexus or Fireworks while developing the project does not automatically
-provide runtime credentials to this standalone application. Set the environment
-variables above in the process or container that serves CrashLens. If Nexus
-provides an OpenAI-compatible gateway, point `FIREWORKS_BASE_URL` at it and
-supply the gateway token through `FIREWORKS_API_KEY`.
+provide runtime credentials to this standalone application. The official
+Fireworks documentation states that Nexus and Fireworks Platform have separate
+accounts and keys; either account's `fw_...` key can authenticate the inference
+endpoint. Set credentials in the process or container that serves CrashLens. If
+a gateway uses a different OpenAI-compatible endpoint, set `FIREWORKS_BASE_URL`
+and pass its token as `FIREWORKS_API_KEY`.
+
+Where to create a key:
+
+- **Fireworks Platform:** <https://app.fireworks.ai/settings/users/api-keys>
+  → **Create API key**.
+- **Nexus:** <https://nexus.fireworks.ai/settings/api-keys> → **Create API key**
+  (or sign in with `nexus login` for Nexus CLI; CrashLens still needs the key
+  supplied to its own process).
+
+The key is shown once. Never paste it into chat, commit it, or put it directly in
+shell history. Optional overrides: `FIREWORKS_MODEL`, `FIREWORKS_BASE_URL`, and
+`FIREWORKS_REASONING_EFFORT`. The default endpoint is
+`https://api.fireworks.ai/inference/v1`, and the default model is
+`accounts/fireworks/models/glm-5p3-flash`. Because GLM 5.3 Flash is a
+thinking-only model, the default request uses `reasoning_effort: "low"` and a
+1,500-token ceiling so reasoning does not consume the entire JSON response.
+Set `FIREWORKS_REASONING_EFFORT` to an empty value to omit that field for a
+custom gateway.
 
 If no key is configured, deterministic analysis, counterfactuals, and Markdown
 exports work normally, `/healthz` reports `ai_briefing: false`, and the dashboard
-disables the briefing button with a clear configuration message. When configured, the
-dashboard shows a **Fireworks operator briefing** panel with summary, impact,
-remediation checklist, caveats, and grounded pointer chips. Briefings reset when
-evidence changes and can be regenerated for the current counterfactual state.
+disables the briefing button with a clear configuration message. To validate
+live inference without placing the key in shell history (zsh):
+
+```sh
+read -rs "FIREWORKS_API_KEY?Fireworks API key: "; echo
+export FIREWORKS_API_KEY
+make validate-fireworks
+```
+
+The helper runs deterministic analysis, calls Fireworks, validates the structured
+response and its citations, and prints JSON with the verdict, requested/served
+model, latency, token usage, and cited pointers. It reports `validation: "passed"`
+only for the official Fireworks endpoint; a custom `FIREWORKS_BASE_URL` is
+reported as `passed_custom_gateway` and is not labeled as live Fireworks. The
+default input is the explicitly labeled synthetic deadline fixture. Validate a
+real capture or counterfactual with:
+
+```sh
+python3 scripts/validate_fireworks.py runs/<run-id>/memory.json
+python3 scripts/validate_fireworks.py runs/<run-id>/deadline.json --without /signals/0
+```
+
+For unattended use, save the key in the git-ignored `private/` directory with
+mode `600`, then pass it by file path. The file may contain the raw key or one
+`FIREWORKS_API_KEY="fw_..."` assignment line:
+
+```sh
+mkdir -p private && chmod 700 private
+# save the one-line key as private/fireworks.key, then:
+chmod 600 private/fireworks.key
+make validate-fireworks KEY_FILE=private/fireworks.key
+```
+
+When configured, the dashboard shows a **Fireworks operator briefing** panel with
+summary, impact, remediation checklist, caveats, and grounded pointer chips.
+Briefings reset when evidence changes and can be regenerated for the current
+counterfactual state.
 
 ### Container and CI
 

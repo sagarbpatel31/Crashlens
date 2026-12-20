@@ -65,8 +65,12 @@ model.
 
 The repository contains unit, API, browser, container, and live Docker validation.
 See `docs/TEST_MATRIX.md` and `docs/BUILD_LOG.md` for commands and measured runs.
-No external Fireworks inference is claimed without a configured API key; the HTTP
-path is tested against a Fireworks-compatible local endpoint and mocked transport.
+No external Fireworks inference is claimed without a configured API key. Live
+Fireworks inference was validated on 2026-12-20 against the official endpoint and
+`accounts/fireworks/models/glm-5p3-flash` across five cases (synthetic deadline,
+synthetic OOM, deadline counterfactual, measured Docker OOM, and measured Docker
+deadline); all five preserved the deterministic verdict and cited only valid report
+pointers. See `docs/BUILD_LOG.md` for measured latency and token counts.
 
 ## Known limits
 

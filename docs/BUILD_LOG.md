@@ -589,3 +589,81 @@ grace, and no stop correlation token or signed attestation.
 - VM clock jumps between probes still cause abstention.
 - OOM-event grace is observed Docker behavior, not a universal guarantee.
 - V1 still lacks a per-request stop correlation token and signed remote attestation.
+
+## 2026-12-20 (America/Los_Angeles) — live Fireworks validation helper
+
+- **Task:** Add a safe, one-command path to validate live Fireworks inference
+  against the deterministic CrashLens report, resolve real API/model integration
+  issues, and record measured sponsor inference.
+- **Tool provenance:** OpenAI Codex. Official Fireworks documentation was read
+  from `docs.fireworks.ai` (serverless quickstart, Chat Completions API reference,
+  structured outputs, reasoning, Nexus APIs/SDKs, service accounts, plans, and CLI
+  reference). The local Nexus CLI (v0.12.8) reported `signedIn: false` and
+  `reason: no-key`. Live inference was executed directly against the official
+  Fireworks endpoint using a user-supplied credential; Nexus execution was not
+  observed or verified.
+- **Commit:** Baseline was `9402b99`; these changes are in the working tree.
+
+### Changes
+
+- Added `scripts/validate_fireworks.py` and `make validate-fireworks`:
+  - loads `FIREWORKS_API_KEY` from the environment or an explicit chmod `600`
+    `--key-file` (raw key or one `FIREWORKS_API_KEY="..."` assignment line);
+  - analyzes a bundle, optionally applies repeated `--without` counterfactuals,
+    and calls the configured chat-completions endpoint;
+  - requires a structured briefing with non-empty, report-grounded citations
+    whenever the report has evidence;
+  - records the requested model and the response-reported `served_model`;
+  - redacts the credential from both upstream errors and printed model output;
+  - reports `validation: "passed"` only for the official
+    `https://api.fireworks.ai/inference/v1` endpoint, and labels custom gateways
+    `passed_custom_gateway` with an explicit non-live-Fireworks note.
+- Hardened briefing configuration to trim keys, fall back to defaults when optional
+  environment variables are empty, use `temperature: 0.0`, and set
+  `reasoning_effort: "low"` with a 1,500-token ceiling for the default
+  thinking-only GLM 5.3 Flash model. `FIREWORKS_REASONING_EFFORT=` omits the field
+  for custom gateways.
+- Strengthened the system prompt to require verbatim pointer copies and added a
+  clear error when a response is truncated before producing JSON.
+- Updated README, architecture, test matrix, submission brief, and dashboard model
+  display.
+
+### Live integration findings
+
+1. The first key-file attempt sent the literal `FIREWORKS_API_KEY="..."` line as
+   the bearer token and returned HTTP 401. The helper now accepts both a raw key
+   and a single assignment line while still enforcing mode `600`.
+2. The first authenticated call returned HTTP 200 but had `content: null` and
+   `finish_reason: length`: GLM 5.3 Flash spent all 700 output tokens on
+   `reasoning_content`. A diagnostic request with `reasoning_effort: "none"` was
+   rejected by Fireworks with HTTP 400 because GLM 5.3 is thinking-only. With
+   `reasoning_effort: "low"` and a 1,500-token ceiling, the diagnostic returned
+   valid structured JSON in 3,985 ms (339 completion tokens, 5 reasoning tokens).
+3. One measured Docker deadline call at temperature `0.1` was rejected by the grounding
+   guard because the model invented a pointer. The prompt was tightened and
+   temperature set to `0.0`; all five final live calls below passed with valid
+   pointers.
+
+### Validation
+
+| Check | Observed result |
+| --- | --- |
+| `make lint` | Ruff, `node --check frontend/app.js`, and `git diff --check` passed. |
+| Default suite | 97 tests ran: 96 passed, 1 opt-in Docker test skipped, in 3.743 s. |
+| Full Docker suite | 97/97 passed in 25.515 s, including live container calibration and provenance checks. |
+| Briefing/validator tests | 15/15 passed, covering missing key exit 2, mocked success, official vs custom endpoint labels, served model capture, empty/unknown citation rejection, truncation reporting, reasoning-effort configuration, counterfactual forwarding, key redaction, and chmod 600 key-file enforcement. |
+| Live Fireworks validation | **5/5 passed** against official `https://api.fireworks.ai/inference/v1` using `accounts/fireworks/models/glm-5p3-flash`; every run preserved the deterministic verdict and returned only valid report pointers. |
+| Synthetic deadline | `deadline` → `deadline`; 3,604 ms; 574 prompt + 369 completion = 943 tokens; 7 cited pointers. |
+| Synthetic OOM | `oom` → `oom`; 1,796 ms; 434 + 187 = 621 tokens; 7 cited pointers. |
+| Synthetic counterfactual (`--without /signals/0`) | `insufficient_evidence` → `insufficient_evidence`; 4,779 ms; 487 + 434 = 921 tokens; 7 cited pointers. |
+| Measured Docker OOM (`runs/2b5e69efd5d94ff6b4169f666e5ce0e0/memory.json`) | `oom` → `oom`; 3,793 ms; 642 + 421 = 1,063 tokens; 8 cited pointers. |
+| Measured Docker deadline (`runs/2b5e69efd5d94ff6b4169f666e5ce0e0/deadline.json`) | `deadline` → `deadline`; 3,833 ms; 857 + 347 = 1,204 tokens; 9 cited pointers. |
+
+### Remaining limits
+
+- Live inference was validated with a user-supplied key on one date and model;
+  latency and token counts above are measured samples, not a performance SLA.
+- Other models, custom gateways, quota exhaustion, and upstream rate-limit
+  behavior remain unvalidated.
+- Nexus development usage was not verified; CrashLens runtime credentials are
+  independent of Nexus development usage.

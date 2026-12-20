@@ -76,9 +76,11 @@ When `FIREWORKS_API_KEY` is configured, the briefing module sends only the
 deterministic report fields to an OpenAI-compatible Fireworks endpoint. It does
 not send scenario labels, settings, warning text, or the raw bundle.
 
-- The model returns a strict JSON draft.
+- The model returns a strict JSON draft; for the default thinking-only GLM 5.3
+  Flash model, requests use low reasoning effort and a bounded 1,500-token budget.
 - The final verdict and bundle hash are copied from the deterministic report.
-- Any citation pointer not already present in the report is rejected.
+- The briefing must cite at least one report pointer when evidence exists, and any
+  citation pointer not already present in the report is rejected.
 - Missing keys, upstream failures, and invalid payloads never affect deterministic
   analysis.
 

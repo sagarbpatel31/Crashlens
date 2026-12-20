@@ -224,6 +224,7 @@ class OperatorBriefing(StrictModel):
     briefing_version: Literal[1] = 1
     provider: Literal["fireworks"] = "fireworks"
     model: str
+    served_model: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     verdict: Verdict
     bundle_sha256: HexDigest
     removed_pointers: list[str] = Field(default_factory=list)
